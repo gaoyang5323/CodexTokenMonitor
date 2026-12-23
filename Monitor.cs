@@ -71,9 +71,9 @@ class Monitor : Window {
         using(var s=typeof(Monitor).Assembly.GetManifestResourceStream("Pill.xaml"))
             return (Border)System.Windows.Markup.XamlReader.Load(s);
     }
-    internal static void PaintQuota(Border bar,double? remaining) {
+    internal static void PaintQuota(Border bar,double? remaining,bool historical=false) {
         var label=(TextBlock)bar.FindName("Quota");
-        string value=remaining.HasValue ? remaining.Value.ToString("0.#",CultureInfo.InvariantCulture)+"%" : "—";
+        string value=remaining.HasValue ? (historical?"旧":"")+remaining.Value.ToString("0.#",CultureInfo.InvariantCulture)+"%" : "待测";
         if(label.Text==value) return;
         label.Text=value;
         var arc=(System.Windows.Shapes.Path)bar.FindName("QuotaArc");
@@ -91,12 +91,12 @@ class Monitor : Window {
         arc.Data=path;
     }
     static void Paint(Border bar,Usage data) {
-        PaintQuota(bar,data.RemainingPercent);
+        PaintQuota(bar,data.RemainingPercent,data.HistoricalQuota);
         double speed=data.Speed;
         var rate=(TextBlock)bar.FindName("Rate");
 
-        rate.Text=speed>0 ? speed.ToString(speed>=1000?"0":"0.0",CultureInfo.InvariantCulture) : data.Running?"···":"—";
-        ((TextBlock)bar.FindName("Delay")).Text=data.First<0 ? "—" :
+        rate.Text=speed>0 ? speed.ToString(speed>=1000?"0":"0.0",CultureInfo.InvariantCulture) : "待测";
+        ((TextBlock)bar.FindName("Delay")).Text=data.First<0 ? "待测" :
             data.First.ToString(data.First>=100?"0":"0.0",CultureInfo.InvariantCulture)+"s";
     }
     readonly Border bar=Pill();
@@ -133,6 +133,8 @@ class Monitor : Window {
         Usage latest=new Usage();
         public Manager(ColorSettings settings) {
             colors=settings;
+            try { latest=sessions.Latest(); }
+            catch(IOException) {} catch(UnauthorizedAccessException) {}
             colors.Changed+=RefreshColors;
             tick.Interval=TimeSpan.FromMilliseconds(100);
             tick.Tick+=Tick; tick.Start();
@@ -169,7 +171,7 @@ class Monitor : Window {
             ThreadPool.QueueUserWorkItem(delegate {
                 Usage data;
                 try { data=sessions.Latest(); }
-                catch(Exception) { data=new Usage(); }
+                catch(Exception) { data=latest; }
                 tick.Dispatcher.BeginInvoke(new Action(delegate {
                     latest=data;
                     foreach(var v in views.Values) Paint(v.bar,data);
@@ -372,7 +374,7 @@ class Monitor : Window {
                 using(var f=File.Create("preview.png")) png.Save(f);
                 Paint(sample,data);
                 File.WriteAllText("test.txt","Window="+Hosts().Count+" Start="+data.Start.ToString("o")+" First="+data.First+
-                    " Label="+((TextBlock)sample.FindName("Delay")).Text+" "+data.Quota);
+                    " Rate="+((TextBlock)sample.FindName("Rate")).Text+" Label="+((TextBlock)sample.FindName("Delay")).Text+" "+data.Quota);
                 return 0;
             } catch(Exception ex) { File.WriteAllText("test.txt",ex.ToString()); return 1; }
         }

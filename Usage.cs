@@ -23,29 +23,51 @@ class Usage {
         return long.TryParse(Convert.ToString(Get(o,key)),out n) ? n : -1;
     }
     static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
-    string quota="额度剩余 —";
+    string quota="额度待测";
+    double lastSpeed;
+    DateTime speedAt,firstAt,quotaAt;
     double remaining;
-    public double? RemainingPercent { get { return expires>(DateTime.UtcNow-Epoch).TotalSeconds ? (double?)remaining : null; } }
+    public double? RemainingPercent { get { return expires>0 ? (double?)remaining : null; } }
+    public bool HistoricalQuota { get { return expires>0 && expires<=(DateTime.UtcNow-Epoch).TotalSeconds; } }
     long expires;
-    public string Quota { get { return expires>(DateTime.UtcNow-Epoch).TotalSeconds ? quota : "额度剩余 —"; } }
-    void ReadLimits(object limits) {
+    public string Quota { get { return (HistoricalQuota?"上次":"")+quota; } }
+    void ReadLimits(object limits,DateTime stamp) {
         if(Get(limits,"limit_id") as string!="codex") return;
         foreach(var key in new[]{"primary","secondary"}) {
             var window=Get(limits,key);
             long minutes=Number(window,"window_minutes"),reset=Number(window,"resets_at");
             double used;
-            if(minutes<=0 || reset<=(DateTime.UtcNow-Epoch).TotalSeconds ||
+            if(minutes<=0 || reset<=(stamp-Epoch).TotalSeconds ||
                !double.TryParse(Convert.ToString(Get(window,"used_percent"),CultureInfo.InvariantCulture),
                    NumberStyles.Float,CultureInfo.InvariantCulture,out used) ||
                double.IsNaN(used) || used<0 || used>100) continue;
             string period=minutes==10080?"周":minutes==1440?"日":minutes%60==0?(minutes/60)+"h":minutes+"m";
+            quotaAt=stamp;
             remaining=100-used;
             quota=period+"额度剩余 "+(100-used).ToString("0.#",CultureInfo.InvariantCulture)+"%";
             expires=reset;
             break;
         }
     }
-    public double Speed { get { return Seconds>0 && Output>0 ? Output/Seconds : 0; } }
+    public double Speed { get { return Seconds>0 && Output>0 ? Output/Seconds : lastSpeed; } }
+    void RecordSpeed(DateTime stamp) {
+        if(Seconds>0 && Output>0) { lastSpeed=Output/Seconds; speedAt=stamp; }
+    }
+    // Build a detached display snapshot without changing any session's counters.
+    public Usage Snapshot(Usage history) {
+        var result=(Usage)MemberwiseClone();
+        if(speedAt<Start && history.speedAt>speedAt) {
+            result.lastSpeed=history.Speed; result.speedAt=history.speedAt;
+        }
+        if(firstAt<Start && history.firstAt>firstAt) {
+            result.First=history.First; result.firstAt=history.firstAt;
+        }
+        if(history.quotaAt>quotaAt) {
+            result.quotaAt=history.quotaAt; result.remaining=history.remaining;
+            result.quota=history.quota; result.expires=history.expires;
+        }
+        return result;
+    }
     public void Feed(string line) {
         if(line.Length>131072 || !(line.Contains("\"session_meta\"") || line.Contains("\"token_count\"") ||
             line.Contains("\"task_started\"") || line.Contains("\"task_complete\"") || line.Contains("\"turn_aborted\""))) return;
@@ -70,7 +92,7 @@ class Usage {
                 turn=id; Start=Updated=stamp; Seconds=Output=0; Running=true;
                 break;
             case "token_count":
-                ReadLimits(Get(p,"rate_limits"));
+                ReadLimits(Get(p,"rate_limits"),stamp);
                 var info=Get(p,"info");
                 long total=Number(Get(info,"total_token_usage"),"output_tokens");
                 long last=Number(Get(info,"last_token_usage"),"output_tokens");
@@ -79,6 +101,7 @@ class Usage {
                 previous=total;
                 if(!Running) return;
                 Output+=add; Updated=stamp; Seconds=(stamp-Start).TotalSeconds;
+                RecordSpeed(stamp);
                 break;
             case "turn_aborted":
             case "task_complete":
@@ -87,7 +110,8 @@ class Usage {
                 long ms=Number(p,"duration_ms");
                 Seconds=ms>0 ? ms/1000.0 : (stamp-Start).TotalSeconds;
                 long firstMs=Number(p,"time_to_first_token_ms");
-                if(firstMs>=0) First=firstMs/1000.0;
+                if(firstMs>=0) { First=firstMs/1000.0; firstAt=stamp; }
+                RecordSpeed(stamp);
                 break;
         }
     }
@@ -137,10 +161,11 @@ class Sessions {
     internal static Usage SelectTurn(Usage current, Usage candidate) {
         return candidate.Start>current.Start ? candidate : current;
     }
+    Usage lastDisplay=new Usage();
     public Usage Latest() {
         if(DateTime.UtcNow>=next) {
             var dir=new DirectoryInfo(Path.Combine(home,"sessions"));
-            if(!dir.Exists) return new Usage();
+            if(!dir.Exists) return lastDisplay;
             paths=dir.EnumerateFiles("rollout-*.jsonl",SearchOption.AllDirectories)
                 .OrderByDescending(f=>f.LastWriteTimeUtc).Take(80).Select(f=>f.FullName).ToArray();
             foreach(string key in readers.Keys.Except(paths).ToArray()) readers.Remove(key);
@@ -154,6 +179,9 @@ class Sessions {
             try { r.Read(path); } catch(IOException) { continue; } catch(UnauthorizedAccessException) { continue; }
             best=SelectTurn(best,r.Data);
         }
-        return best;
+        var snapshot=best.Snapshot(lastDisplay);
+        foreach(var reader in readers.Values) snapshot=snapshot.Snapshot(reader.Data);
+        lastDisplay=snapshot;
+        return snapshot;
     }
 }

@@ -23,7 +23,7 @@
     <Path Name="QuotaArc" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
    </Grid>
    <Viewbox Grid.Column="1" Margin="4,0,0,0" StretchDirection="DownOnly" HorizontalAlignment="Left">
-    <TextBlock Name="Quota" FontWeight="Bold" FontSize="12" Text="—"/>
+    <TextBlock Name="Quota" FontWeight="Bold" FontSize="12" Text="待测"/>
    </Viewbox>
   </Grid>
  </Grid>

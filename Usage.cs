@@ -1,0 +1,134 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Web.Script.Serialization;
+using Map = System.Collections.Generic.Dictionary<string,object>;
+
+class Usage {
+    public DateTime Start, Updated;
+    public long Output;
+    public double Seconds, First = -1;
+    public bool Running, Desktop;
+    long previous = -1;
+    string turn;
+    static object Get(object o,string key) {
+        var map=o as Map;
+        object value;
+        return map!=null && map.TryGetValue(key,out value) ? value : null;
+    }
+    static long Number(object o,string key) {
+        long n;
+        return long.TryParse(Convert.ToString(Get(o,key)),out n) ? n : -1;
+    }
+    public double Speed { get { return Seconds>0 && Output>0 ? Output/Seconds : 0; } }
+    public void Feed(string line) {
+        if(line.Length>131072 || !(line.Contains("\"session_meta\"") || line.Contains("\"token_count\"") ||
+            line.Contains("\"task_started\"") || line.Contains("\"task_complete\"") || line.Contains("\"turn_aborted\""))) return;
+        object root;
+        try { root=new JavaScriptSerializer().DeserializeObject(line); }
+        catch(ArgumentException) { return; }
+        catch(InvalidOperationException) { return; }
+        object p=Get(root,"payload");
+        if((string)Get(root,"type")=="session_meta") {
+            Desktop=Get(p,"source") is string && (string)Get(p,"originator")=="Codex Desktop" &&
+                (Get(p,"thread_source")==null || Get(p,"thread_source") as string=="user");
+            return;
+        }
+        DateTime stamp;
+        if(!Desktop || Get(root,"type") as string!="event_msg" ||
+            !DateTime.TryParse(Get(root,"timestamp") as string,CultureInfo.InvariantCulture,DateTimeStyles.AdjustToUniversal,out stamp)) return;
+        var id=Get(p,"turn_id") as string;
+        switch(Get(p,"type") as string) {
+            case "task_started":
+                if(id!=null && turn==id) return;
+                // Keep this session's last measured TTFT until a new measurement arrives.
+                turn=id; Start=Updated=stamp; Seconds=Output=0; Running=true;
+                break;
+            case "token_count":
+                var info=Get(p,"info");
+                long total=Number(Get(info,"total_token_usage"),"output_tokens");
+                long last=Number(Get(info,"last_token_usage"),"output_tokens");
+                if(total<0 || last<0 || total==previous) return;
+                long add=previous>=0 && total>previous ? total-previous : last;
+                previous=total;
+                if(!Running) return;
+                Output+=add; Updated=stamp; Seconds=(stamp-Start).TotalSeconds;
+                break;
+            case "turn_aborted":
+            case "task_complete":
+                if(!Running || (turn!=null && id!=null && id!=turn)) return;
+                Running=false; Updated=stamp;
+                long ms=Number(p,"duration_ms");
+                Seconds=ms>0 ? ms/1000.0 : (stamp-Start).TotalSeconds;
+                long firstMs=Number(p,"time_to_first_token_ms");
+                if(firstMs>=0) First=firstMs/1000.0;
+                break;
+        }
+    }
+}
+
+// Keep only numeric samples and the byte offset of the last complete record.
+class Reader {
+    long offset;
+    long observed=-1;
+    public Usage Data=new Usage();
+    public void Read(string path) {
+        long size=new FileInfo(path).Length;
+        if(size==observed) return;
+        using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
+            if(file.Length<offset) { offset=0; Data=new Usage(); }
+            if(offset>0 && !Data.Desktop) { observed=size; return; }
+            if(file.Length==offset) return;
+            file.Position=offset;
+            var block=new byte[65536];
+            var record=new MemoryStream();
+            int n;
+            while((n=file.Read(block,0,block.Length))>0) {
+                int start=0;
+                for(int i=0;i<n;i++) {
+                    if(block[i]!=10) continue;
+                    if(record.Length<=131072) {
+                        record.Write(block,start,i-start);
+                        Data.Feed(System.Text.Encoding.UTF8.GetString(record.GetBuffer(),0,(int)record.Length));
+                    }
+                    if(offset==0 && !Data.Desktop) { offset=file.Length; observed=size; return; }
+                    offset=file.Position-n+i+1;
+                    start=i+1; record.SetLength(0);
+                }
+                if(record.Length<=131072) record.Write(block,start,n-start);
+            }
+            observed=size;
+        }
+    }
+}
+class Sessions {
+    readonly Dictionary<string,Reader> readers=new Dictionary<string,Reader>();
+    readonly string home=Environment.GetEnvironmentVariable("CODEX_HOME") ??
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex");
+    string[] paths=new string[0];
+    DateTime next;
+    // Background token events must not take focus from a newer request.
+    internal static Usage SelectTurn(Usage current, Usage candidate) {
+        return candidate.Start>current.Start ? candidate : current;
+    }
+    public Usage Latest() {
+        if(DateTime.UtcNow>=next) {
+            var dir=new DirectoryInfo(Path.Combine(home,"sessions"));
+            paths=dir.EnumerateFiles("rollout-*.jsonl",SearchOption.AllDirectories)
+                .OrderByDescending(f=>f.LastWriteTimeUtc).Take(80).Select(f=>f.FullName).ToArray();
+            foreach(string key in readers.Keys.Except(paths).ToArray()) readers.Remove(key);
+            next=DateTime.UtcNow.AddSeconds(5);
+        }
+        Usage best=new Usage();
+        foreach(string path in paths) {
+            // Windows can report stale write times while Codex keeps the log open.
+            Reader r;
+            if(!readers.TryGetValue(path,out r)) readers[path]=r=new Reader();
+            try { r.Read(path); } catch(IOException) { continue; } catch(UnauthorizedAccessException) { continue; }
+            best=SelectTurn(best,r.Data);
+        }
+        return best;
+    }
+}

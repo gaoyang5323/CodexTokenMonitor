@@ -1,0 +1,18 @@
+﻿<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ Width="198" Height="28" Background="Transparent" Padding="1"
+ TextElement.FontFamily="Segoe UI" TextElement.FontSize="12" TextOptions.TextFormattingMode="Display">
+ <Grid Margin="10,0">
+  <Grid.ColumnDefinitions>
+   <ColumnDefinition Width="16"/><ColumnDefinition Width="70"/><ColumnDefinition Width="12"/>
+   <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/>
+  </Grid.ColumnDefinitions>
+  <Path Name="Bolt" VerticalAlignment="Center" Fill="#B070FF" Data="M 8,0 L 1,8 L 6,8 L 4,15 L 13,5 L 8,5 Z"/>
+  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+   <TextBlock Name="Rate" Foreground="#B070FF" FontSize="13" FontWeight="Bold" Text="68.5"/>
+   <TextBlock Name="Unit" Margin="4,1,0,0" FontWeight="SemiBold" Foreground="#B388FA" Text="t/s"/>
+  </StackPanel>
+  <Border Grid.Column="2" Width="1" Height="13" Background="#42CAC0DE"/>
+  <TextBlock Grid.Column="3" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Center" FontWeight="SemiBold" Foreground="#B388FA" Text="TTFT"/>
+  <TextBlock Grid.Column="4" Name="Delay" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#BB83FF" FontWeight="Bold" Text="1.8s"/>
+ </Grid>
+</Border>

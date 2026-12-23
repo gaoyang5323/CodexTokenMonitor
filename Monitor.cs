@@ -1,0 +1,218 @@
+﻿using System;
+using System.IO;
+using System.Text;
+using System.Diagnostics;
+using System.Threading;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+class Monitor : Window {
+    const string family="OpenAI.Codex_2p2nqsd0c76g0";
+    [StructLayout(LayoutKind.Sequential)] struct RectI { public int L,T,R,B; }
+    delegate bool Visit(IntPtr w,IntPtr state);
+    delegate void LocationHandler(IntPtr hook,uint evt,IntPtr window,int obj,int child,uint thread,uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first,uint last,IntPtr module,LocationHandler callback,int process,uint thread,uint flags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
+    static IntPtr Watch(IntPtr w,LocationHandler callback) {
+        int pid;
+        uint thread=GetWindowThreadProcessId(w,out pid);
+        if(thread==0 || pid==0) return IntPtr.Zero;
+        const uint locationChanged=0x800B;
+        return SetWinEventHook(locationChanged,locationChanged,IntPtr.Zero,callback,pid,thread,0);
+    }
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit,IntPtr state);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr w);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w,out int pid);
+    [DllImport("user32.dll")] static extern int GetClassName(IntPtr w,StringBuilder s,int length);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w,out RectI r);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr w,int i);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr w,int i,int v);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr w);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w,IntPtr after,int x,int y,int width,int height,uint flags);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr w,int attr,out RectI r,int size);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern int GetPackageFamilyName(IntPtr p,ref uint size,StringBuilder name);
+    static bool Match(IntPtr w) {
+        if(!IsWindowVisible(w)) return false;
+        var cls=new StringBuilder(128);
+        GetClassName(w,cls,128);
+        if(cls.ToString()!="Chrome_WidgetWin_1") return false;
+        int pid; GetWindowThreadProcessId(w,out pid);
+        try {
+            using(var p=Process.GetProcessById(pid)) {
+                var name=new StringBuilder(256); uint size=256;
+                return GetPackageFamilyName(p.Handle,ref size,name)==0 && name.ToString()==family;
+            }
+        } catch(Exception) { return false; }
+    }
+    static IntPtr Find() {
+        IntPtr found=IntPtr.Zero;
+        EnumWindows(delegate(IntPtr w,IntPtr unused) {
+            RectI r;
+            if(Match(w) && GetWindowRect(w,out r) && (IsIconic(w) || (r.R-r.L>460 && r.B-r.T>300))) {
+                found=w; return false;
+            }
+            return true;
+        },IntPtr.Zero);
+        return found;
+    }
+    static Border Pill() {
+        using(var s=typeof(Monitor).Assembly.GetManifestResourceStream("Pill.xaml"))
+            return (Border)System.Windows.Markup.XamlReader.Load(s);
+    }
+    static void Paint(Border bar,Usage data) {
+        double speed=data.Speed;
+        string color=speed<=0 ? "#AE80EE" : speed>=50 ? "#C17AFF" : speed>=20 ? "#B475FF" : "#A77BFF";
+        var brush=(Brush)new BrushConverter().ConvertFromString(color);
+        ((System.Windows.Shapes.Path)bar.FindName("Bolt")).Fill=brush;
+        var rate=(TextBlock)bar.FindName("Rate");
+        rate.Foreground=brush;
+        rate.Text=speed>0 ? speed.ToString(speed>=1000?"0":"0.0",CultureInfo.InvariantCulture) : data.Running?"···":"—";
+        ((TextBlock)bar.FindName("Delay")).Text=data.First<0 ? "—" :
+            data.First.ToString(data.First>=100?"0":"0.0",CultureInfo.InvariantCulture)+"s";
+    }
+    readonly Border bar=Pill();
+    readonly Sessions sessions=new Sessions();
+    readonly DispatcherTimer tick=new DispatcherTimer();
+    IntPtr hwnd,active;
+    DateTime seen=DateTime.UtcNow,check,read;
+    bool attached;
+    int busy;
+    int lastX=int.MinValue,lastY,lastWidth,lastHeight;
+    readonly LocationHandler onLocation;
+    IntPtr hook,watched;
+    void Track(IntPtr w) {
+        if(w==watched && (w==IntPtr.Zero || hook!=IntPtr.Zero)) return;
+        if(hook!=IntPtr.Zero) UnhookWinEvent(hook);
+        watched=w;
+        hook=w==IntPtr.Zero ? IntPtr.Zero : Watch(w,onLocation);
+    }
+    void Moved(IntPtr source,uint evt,IntPtr w,int obj,int child,uint thread,uint time) {
+        // Out-of-context events arrive on the WPF thread. Ignore child controls.
+        if(source==hook && w==watched && obj==0 && child==0 && IsVisible &&
+            w==GetForegroundWindow() && !IsIconic(w)) Align(w);
+    }
+    Monitor() {
+        WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
+        ShowActivated=false; ShowInTaskbar=false; AllowsTransparency=true;
+        Background=Brushes.Transparent; Topmost=true; IsHitTestVisible=false;
+        Content=bar; Width=bar.Width; Height=bar.Height;
+        Paint(bar,new Usage());
+        hwnd=new WindowInteropHelper(this).EnsureHandle();
+        SetWindowLong(hwnd,-20,GetWindowLong(hwnd,-20)|0x08000000|0x20|0x80);
+        onLocation=Moved;
+        Closed+=delegate { Track(IntPtr.Zero); };
+        tick.Interval=TimeSpan.FromMilliseconds(100);
+        tick.Tick+=Tick; tick.Start();
+    }
+    void Tick(object sender,EventArgs e) {
+        var now=DateTime.UtcNow;
+        var fg=GetForegroundWindow();
+        if(now>=check || active!=fg) {
+            active=fg; check=now.AddSeconds(1);
+            target=Match(fg);
+            Track(target ? fg : IntPtr.Zero);
+            if(target || Find()!=IntPtr.Zero) { seen=now; attached=true; }
+            else if((now-seen).TotalSeconds>(attached?3:45)) { tick.Stop(); Application.Current.Shutdown(); return; }
+        }
+        if(!target || IsIconic(fg) || !IsWindowVisible(fg)) {
+            if(IsVisible) Hide(); return;
+        }
+        Align(fg);
+        if(!IsVisible || now<read || Interlocked.CompareExchange(ref busy,1,0)!=0) return;
+        read=now.AddSeconds(1);
+        ThreadPool.QueueUserWorkItem(delegate {
+            Usage data;
+            try { data=sessions.Latest(); }
+            catch(Exception) { data=new Usage(); }
+            Dispatcher.BeginInvoke(new Action(delegate { Paint(bar,data); Interlocked.Exchange(ref busy,0); }));
+        });
+    }
+    void Align(IntPtr fg) {
+        RectI r;
+        if(DwmGetWindowAttribute(fg,9,out r,16)!=0 && !GetWindowRect(fg,out r)) {
+            if(IsVisible) Hide(); return;
+        }
+        double scale=GetDpiForWindow(fg)/96.0;
+        if(r.R-r.L<640*scale || r.B-r.T<320*scale) { if(IsVisible) Hide(); return; }
+        int x=r.L+(r.R-r.L-(int)Math.Round(Width*scale))/2,y=r.T+(int)Math.Round(6*scale);
+        int width=(int)Math.Round(Width*scale),height=(int)Math.Round(Height*scale);
+        bool resize=!IsVisible || width!=lastWidth || height!=lastHeight;
+        if(resize || x!=lastX || y!=lastY) {
+            if(!IsVisible) { Left=x/scale; Top=y/scale; Show(); }
+            // During translation, leave size, activation and Z order alone.
+            if(SetWindowPos(hwnd,new IntPtr(-1),x,y,width,height,resize ? 0x10u : 0x15u)) {
+                lastX=x; lastY=y; lastWidth=width; lastHeight=height;
+            }
+        }
+    }
+    bool target;
+    static void Launch() {
+        Process.Start("explorer.exe",@"shell:AppsFolder\"+family+"!App");
+    }
+    // Exercise real Windows move notifications without touching a user window.
+    static int TestMotion() {
+        var test=new Window { WindowStyle=WindowStyle.None, ShowActivated=false,
+            ShowInTaskbar=false, AllowsTransparency=true, Opacity=0, Width=800,Height=400,
+            Left=-12000,Top=-12000 };
+        test.Show();
+        IntPtr w=new WindowInteropHelper(test).Handle;
+        int hits=0;
+        LocationHandler callback=delegate(IntPtr h,uint evt,IntPtr win,int obj,int child,uint thread,uint time) {
+            if(win==w && obj==0 && child==0) hits++;
+        };
+        IntPtr handle=Watch(w,callback);
+        try {
+            int passed=0;
+            for(int i=1;i<=12;i++) {
+                int before=hits;
+                SetWindowPos(w,IntPtr.Zero,-12000+i*12,-12000+i*7,0,0,0x15);
+                var timer=Stopwatch.StartNew();
+                while(hits==before && timer.ElapsedMilliseconds<100) {
+                    Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Background,new Action(delegate {}));
+                    Thread.Sleep(1);
+                }
+                if(hits>before) passed++;
+            }
+            File.WriteAllText("motion-test.txt","Move events: "+passed+"/12");
+            return passed==12 ? 0 : 1;
+        } finally { UnhookWinEvent(handle); GC.KeepAlive(callback); test.Close(); }
+    }
+    [STAThread] static int Main(string[] args) {
+        string mode=args.Length==0?"":args[0];
+        if(mode=="--test-motion") return TestMotion();
+        if(mode=="--test") {
+            try {
+                UsageTests.Run();
+                var data=new Sessions().Latest();
+                if(data.Updated==DateTime.MinValue) throw new Exception("No session");
+                var sample=Pill();
+                Paint(sample,new Usage{Seconds=20,Output=1370,First=1.8});
+                sample.Measure(new Size(198,28)); sample.Arrange(new Rect(0,0,198,28)); sample.UpdateLayout();
+                var bmp=new RenderTargetBitmap(396,56,192,192,PixelFormats.Pbgra32);
+                bmp.Render(sample);
+                var png=new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp));
+                using(var f=File.Create("preview.png")) png.Save(f);
+                Paint(sample,data);
+                File.WriteAllText("test.txt","Window="+Find()+" Start="+data.Start.ToString("o")+" First="+data.First+
+                    " Label="+((TextBlock)sample.FindName("Delay")).Text);
+                return 0;
+            } catch(Exception ex) { File.WriteAllText("test.txt",ex.ToString()); return 1; }
+        }
+        bool created;
+        using(var guard=new Mutex(true,@"Local\CodexTokenMonitor_v1",out created)) {
+            if(mode!="--attach") Launch();
+            if(!created) return 0;
+            var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
+            app.MainWindow=new Monitor();
+            return app.Run();
+        }
+    }
+}

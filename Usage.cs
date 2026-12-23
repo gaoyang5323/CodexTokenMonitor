@@ -116,6 +116,7 @@ class Sessions {
     public Usage Latest() {
         if(DateTime.UtcNow>=next) {
             var dir=new DirectoryInfo(Path.Combine(home,"sessions"));
+            if(!dir.Exists) return new Usage();
             paths=dir.EnumerateFiles("rollout-*.jsonl",SearchOption.AllDirectories)
                 .OrderByDescending(f=>f.LastWriteTimeUtc).Take(80).Select(f=>f.FullName).ToArray();
             foreach(string key in readers.Keys.Except(paths).ToArray()) readers.Remove(key);

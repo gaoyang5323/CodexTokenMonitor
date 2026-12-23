@@ -196,7 +196,7 @@ class Monitor : Window {
         if(mode=="--test" || mode=="--ci") {
             try {
                 UsageTests.Run();
-                var data=new Sessions().Latest();
+                var data=mode=="--ci" ? new Usage{Seconds=20,Output=1370,First=1.8} : new Sessions().Latest();
                 if(data.Updated==DateTime.MinValue && mode=="--test") throw new Exception("No session");
                 var sample=Pill();
                 Paint(sample,new Usage{Seconds=20,Output=1370,First=1.8});

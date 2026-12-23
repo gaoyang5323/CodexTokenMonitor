@@ -34,7 +34,8 @@ func hosts(_ windows: [Object], pid: Int) -> [Host] {
     return result
 }
 
-@MainActor final class Overlay {
+// Created and updated by the controller's main run loop, never by the log queue.
+final class Overlay {
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless,.nonactivatingPanel],
                         backing: .buffered, defer: false)
     let label = NSTextField(labelWithString: Sample().label)

@@ -3,6 +3,15 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        options: [macos-latest, macos-26-intel]
+        default: macos-latest
+      publish:
+        description: Publish v1.1.0 after both builds pass
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -26,7 +35,7 @@ jobs:
             CodexTokenMonitor.exe
             CodexTokenMonitor-win-x64.zip
   mac:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -36,3 +45,35 @@ jobs:
         with:
           name: mac
           path: dist/CodexTokenMonitor-macOS-universal.zip
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/master'
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: publish-v1-1-0
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          merge-multiple: true
+      - name: Publish verified builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          test "$(gh api "repos/$GH_REPO/commits/master" --jq .sha)" = "$GITHUB_SHA"
+          files=(CodexTokenMonitor.exe CodexTokenMonitor-win-x64.zip CodexTokenMonitor-macOS-universal.zip)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          unzip -t CodexTokenMonitor-win-x64.zip
+          unzip -t CodexTokenMonitor-macOS-universal.zip
+          cat > notes.md <<'EOF'
+          1 像素蓝线标出顶栏位置，方便从空白处拖动窗口。透明浮层显示本轮平均 t/s 和最近一次有效 TTFT。文字、边框可独立选色，设置自动保存。
+
+          - Windows x64 用户双击 EXE，右键托盘信息图标改色。Windows ZIP 附带快捷方式安装脚本。
+          - macOS 13+ 用户下载 universal ZIP，解压并将应用移入应用程序，在菜单栏仪表盘改色。支持 Apple 芯片和 Intel。构建机测试未覆盖真实桌面拖动。
+
+          无需 API Key，仅读取本地 Codex 会话。Windows 版未签名，Mac 版未获 Apple 公证。
+          [安装、编译与限制](https://github.com/gaoyang5323/CodexTokenMonitor#readme)
+          EOF
+          gh release create v1.1.0 "${files[@]}" SHA256SUMS.txt --target "$GITHUB_SHA" --title "Codex Token Monitor v1.1.0 · Windows & macOS" --notes-file notes.md

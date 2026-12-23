@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -11,7 +11,8 @@ sealed class ColorSettings : IDisposable {
                                      "CodexTokenMonitor","colors.txt");
     readonly Forms.NotifyIcon icon;
     readonly Forms.ContextMenuStrip menu=new Forms.ContextMenuStrip();
-    readonly Border frame,bar;
+    public event Action Changed;
+    public void Style(Border bar,Border frame) { Apply(bar,frame,text,outline); }
     string text=Purple,outline=Blue;
     public static bool Valid(string s) {
         return s!=null && System.Text.RegularExpressions.Regex.IsMatch(s,@"\A#[a-fA-F0-9]{6}\z");
@@ -23,13 +24,11 @@ sealed class ColorSettings : IDisposable {
         ((System.Windows.Shapes.Path)bar.FindName("Bolt")).Fill=brush;
         frame.BorderBrush=(Brush)new BrushConverter().ConvertFromString(outline);
     }
-    public ColorSettings(Border content,Border border) {
-        frame=border; bar=content;
+    public ColorSettings() {
         try {
             var lines=File.ReadAllLines(file);
             if(lines.Length==2 && Valid(lines[0]) && Valid(lines[1])) { text=lines[0]; outline=lines[1]; }
         } catch(IOException) {} catch(UnauthorizedAccessException) {}
-        Apply(bar,frame,text,outline);
         menu.Items.Add("文字颜色…",null,delegate { Choose(true); });
         menu.Items.Add("边框颜色…",null,delegate { Choose(false); });
         menu.Items.Add("恢复默认颜色",null,delegate { text=Purple; outline=Blue; Save(); });
@@ -48,7 +47,7 @@ sealed class ColorSettings : IDisposable {
         }
     }
     void Save() {
-        Apply(bar,frame,text,outline);
+        if(Changed!=null) Changed();
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             File.WriteAllLines(file,new[]{text,outline});

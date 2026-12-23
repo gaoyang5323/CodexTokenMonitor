@@ -1,5 +1,7 @@
 ﻿using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Diagnostics;
 using System.Threading;
@@ -52,13 +54,15 @@ class Monitor : Window {
             }
         } catch(Exception) { return false; }
     }
-    static IntPtr Find() {
-        IntPtr found=IntPtr.Zero;
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr w,uint cmd);
+    [DllImport("dwmapi.dll",EntryPoint="DwmGetWindowAttribute")]
+    static extern int GetCloaked(IntPtr w,int attr,out int value,int size);
+    static List<IntPtr> Hosts() {
+        var found=new List<IntPtr>();
         EnumWindows(delegate(IntPtr w,IntPtr unused) {
             RectI r;
-            if(Match(w) && GetWindowRect(w,out r) && (IsIconic(w) || (r.R-r.L>460 && r.B-r.T>300))) {
-                found=w; return false;
-            }
+            if(Match(w) && GetWindowRect(w,out r) && (IsIconic(w) || (r.R-r.L>460 && r.B-r.T>300)))
+                found.Add(w);
             return true;
         },IntPtr.Zero);
         return found;
@@ -82,12 +86,62 @@ class Monitor : Window {
         content.VerticalAlignment=VerticalAlignment.Center;
         return new Border { Child=content, SnapsToDevicePixels=true, BorderBrush=(Brush)new BrushConverter().ConvertFromString(ColorSettings.Blue) };
     }
-    readonly Sessions sessions=new Sessions();
-    readonly DispatcherTimer tick=new DispatcherTimer();
-    IntPtr hwnd,active;
-    DateTime seen=DateTime.UtcNow,check,read;
-    bool attached;
-    int busy;
+    sealed class Manager {
+        readonly Sessions sessions=new Sessions();
+        readonly DispatcherTimer tick=new DispatcherTimer();
+        readonly Dictionary<IntPtr,Monitor> views=new Dictionary<IntPtr,Monitor>();
+        readonly ColorSettings colors;
+        DateTime seen=DateTime.UtcNow,check,read;
+        bool attached,busy;
+        IntPtr active;
+        Usage latest=new Usage();
+        public Manager(ColorSettings settings) {
+            colors=settings;
+            colors.Changed+=RefreshColors;
+            tick.Interval=TimeSpan.FromMilliseconds(100);
+            tick.Tick+=Tick; tick.Start();
+        }
+        void RefreshColors() {
+            foreach(var v in views.Values) colors.Style(v.bar,v.frame);
+        }
+        void Tick(object sender,EventArgs e) {
+            var now=DateTime.UtcNow;
+            var fg=GetForegroundWindow();
+            if(now>=check || active!=fg) {
+                active=fg; check=now.AddMilliseconds(800);
+                var hosts=Hosts();
+                foreach(var old in views.Keys.Except(hosts).ToArray()) {
+                    views[old].Close(); views.Remove(old);
+                }
+                foreach(var host in hosts) {
+                    if(views.ContainsKey(host)) continue;
+                    var v=new Monitor();
+                    views.Add(host,v);
+                    v.Track(host);
+                    colors.Style(v.bar,v.frame);
+                    Paint(v.bar,latest);
+                }
+                if(hosts.Count>0) { seen=now; attached=true; }
+                else if((now-seen).TotalSeconds>(attached?3:45)) {
+                    tick.Stop(); Application.Current.Shutdown(); return;
+                }
+            }
+            foreach(var pair in views) pair.Value.Sync(pair.Key,fg);
+            if(busy || now<read || !views.Values.Any(v=>v.IsVisible)) return;
+            read=now.AddSeconds(1); busy=true;
+            ThreadPool.QueueUserWorkItem(delegate {
+                Usage data;
+                try { data=sessions.Latest(); }
+                catch(Exception) { data=new Usage(); }
+                tick.Dispatcher.BeginInvoke(new Action(delegate {
+                    latest=data;
+                    foreach(var v in views.Values) Paint(v.bar,data);
+                    busy=false;
+                }));
+            });
+        }
+    }
+    IntPtr hwnd;
     int lastX=int.MinValue,lastY,lastWidth,lastHeight;
     readonly LocationHandler onLocation;
     IntPtr hook,watched;
@@ -100,12 +154,12 @@ class Monitor : Window {
     void Moved(IntPtr source,uint evt,IntPtr w,int obj,int child,uint thread,uint time) {
         // Out-of-context events arrive on the WPF thread. Ignore child controls.
         if(source==hook && w==watched && obj==0 && child==0 && IsVisible &&
-            w==GetForegroundWindow() && !IsIconic(w)) Align(w);
+            IsWindowVisible(w) && !IsIconic(w)) Align(w);
     }
     Monitor() {
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
         ShowActivated=false; ShowInTaskbar=false; AllowsTransparency=true;
-        Background=Brushes.Transparent; Topmost=true; IsHitTestVisible=false;
+        Background=Brushes.Transparent; Topmost=false; IsHitTestVisible=false;
         frame=TitleFrame(bar);
         Content=frame; Width=bar.Width; Height=40;
         Paint(bar,new Usage());
@@ -113,31 +167,27 @@ class Monitor : Window {
         SetWindowLong(hwnd,-20,GetWindowLong(hwnd,-20)|0x08000000|0x20|0x80);
         onLocation=Moved;
         Closed+=delegate { Track(IntPtr.Zero); };
-        tick.Interval=TimeSpan.FromMilliseconds(100);
-        tick.Tick+=Tick; tick.Start();
     }
-    void Tick(object sender,EventArgs e) {
-        var now=DateTime.UtcNow;
-        var fg=GetForegroundWindow();
-        if(now>=check || active!=fg) {
-            active=fg; check=now.AddSeconds(1);
-            target=Match(fg);
-            Track(target ? fg : IntPtr.Zero);
-            if(target || Find()!=IntPtr.Zero) { seen=now; attached=true; }
-            else if((now-seen).TotalSeconds>(attached?3:45)) { tick.Stop(); Application.Current.Shutdown(); return; }
+    void Sync(IntPtr host,IntPtr foreground) {
+        int cloaked;
+        if(!IsWindowVisible(host) || IsIconic(host) ||
+           (GetCloaked(host,14,out cloaked,4)==0 && cloaked!=0)) {
+            if(IsVisible) Hide();
+            return;
         }
-        if(!target || IsIconic(fg) || !IsWindowVisible(fg)) {
-            if(IsVisible) Hide(); return;
+        double alpha=host==foreground ? 1.0 : 0.55;
+        if(frame.BorderBrush.Opacity!=alpha) {
+            var brush=frame.BorderBrush.Clone();
+            brush.Opacity=alpha;
+            frame.BorderBrush=brush;
         }
-        Align(fg);
-        if(!IsVisible || now<read || Interlocked.CompareExchange(ref busy,1,0)!=0) return;
-        read=now.AddSeconds(1);
-        ThreadPool.QueueUserWorkItem(delegate {
-            Usage data;
-            try { data=sessions.Latest(); }
-            catch(Exception) { data=new Usage(); }
-            Dispatcher.BeginInvoke(new Action(delegate { Paint(bar,data); Interlocked.Exchange(ref busy,0); }));
-        });
+        Align(host);
+        if(!IsVisible) return;
+        // Stay immediately above this host, below any windows covering it.
+        IntPtr above=GetWindow(host,3); // GW_HWNDPREV
+        if(above==hwnd) return;
+        if(above!=IntPtr.Zero && (GetWindowLong(above,-20)&8)!=0) above=IntPtr.Zero;
+        SetWindowPos(hwnd,above,0,0,0,0,0x213);
     }
     void Align(IntPtr fg) {
         RectI r;
@@ -153,16 +203,43 @@ class Monitor : Window {
             if(resize) frame.BorderThickness=new Thickness(1.0/scale);
             if(!IsVisible) { Left=x/scale; Top=y/scale; Show(); }
             // During translation, leave size, activation and Z order alone.
-            if(SetWindowPos(hwnd,new IntPtr(-1),x,y,width,height,resize ? 0x10u : 0x15u)) {
+            if(SetWindowPos(hwnd,IntPtr.Zero,x,y,width,height,resize ? 0x14u : 0x15u)) {
                 lastX=x; lastY=y; lastWidth=width; lastHeight=height;
             }
         }
     }
-    bool target;
     static void Launch() {
         Process.Start("explorer.exe",@"shell:AppsFolder\"+family+"!App");
     }
     // Exercise real Windows move notifications without touching a user window.
+    static void TestPair() {
+        var first=new Window { WindowStyle=WindowStyle.None, ShowActivated=false,
+            ShowInTaskbar=false, AllowsTransparency=true, Opacity=0, Width=900,Height=500,
+            Left=-10000,Top=-10000 };
+        var second=new Window { WindowStyle=WindowStyle.None, ShowActivated=false,
+            ShowInTaskbar=false, AllowsTransparency=true, Opacity=0, Width=850,Height=450,
+            Left=-10500,Top=-9900 };
+        first.Show(); second.Show();
+        var a=new WindowInteropHelper(first).Handle;
+        var b=new WindowInteropHelper(second).Handle;
+        var one=new Monitor {Opacity=0};
+        var two=new Monitor {Opacity=0};
+        try {
+            one.Sync(a,a); two.Sync(b,a);
+            if(!one.IsVisible || !two.IsVisible || one.frame.BorderBrush.Opacity!=1 ||
+               two.frame.BorderBrush.Opacity!=0.55) throw new Exception("Pair visibility or focus");
+            if(GetWindow(a,3)!=one.hwnd || GetWindow(b,3)!=two.hwnd) throw new Exception("Window stacking");
+            int x=one.lastX,y=two.lastY;
+            SetWindowPos(a,IntPtr.Zero,-11100,-11300,0,0,0x15);
+            one.Sync(a,b); two.Sync(b,b);
+            if(one.lastX==x || two.lastY!=y || two.frame.BorderBrush.Opacity!=1)
+                throw new Exception("Independent movement");
+            first.Hide(); one.Sync(a,b);
+            if(one.IsVisible || !two.IsVisible) throw new Exception("Independent hide");
+            first.Show(); one.Sync(a,b);
+            if(!one.IsVisible || !two.IsVisible) throw new Exception("Independent restore");
+        } finally { one.Close(); two.Close(); first.Close(); second.Close(); }
+    }
     static int TestMotion() {
         var test=new Window { WindowStyle=WindowStyle.None, ShowActivated=false,
             ShowInTaskbar=false, AllowsTransparency=true, Opacity=0, Width=800,Height=400,
@@ -186,13 +263,16 @@ class Monitor : Window {
                 }
                 if(hits>before) passed++;
             }
-            File.WriteAllText("motion-test.txt","Move events: "+passed+"/12");
+            File.WriteAllText("motion-test.txt","Pair passed. Move events: "+passed+"/12");
             return passed==12 ? 0 : 1;
         } finally { UnhookWinEvent(handle); GC.KeepAlive(callback); test.Close(); }
     }
     [STAThread] static int Main(string[] args) {
         string mode=args.Length==0?"":args[0];
-        if(mode=="--test-motion") return TestMotion();
+        if(mode=="--test-motion") {
+            try { TestPair(); return TestMotion(); }
+            catch(Exception ex) { File.WriteAllText("motion-test.txt",ex.ToString()); return 1; }
+        }
         if(mode=="--test" || mode=="--ci") {
             try {
                 UsageTests.Run();
@@ -222,7 +302,7 @@ class Monitor : Window {
                 var png=new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp));
                 using(var f=File.Create("preview.png")) png.Save(f);
                 Paint(sample,data);
-                File.WriteAllText("test.txt","Window="+Find()+" Start="+data.Start.ToString("o")+" First="+data.First+
+                File.WriteAllText("test.txt","Window="+Hosts().Count+" Start="+data.Start.ToString("o")+" First="+data.First+
                     " Label="+((TextBlock)sample.FindName("Delay")).Text);
                 return 0;
             } catch(Exception ex) { File.WriteAllText("test.txt",ex.ToString()); return 1; }
@@ -232,9 +312,12 @@ class Monitor : Window {
             if(mode!="--attach") Launch();
             if(!created) return 0;
             var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
-            app.MainWindow=new Monitor();
-            var main=(Monitor)app.MainWindow;
-            using(var colors=new ColorSettings(main.bar,main.frame)) return app.Run();
+            using(var colors=new ColorSettings()) {
+                var manager=new Manager(colors);
+                int result=app.Run();
+                GC.KeepAlive(manager);
+                return result;
+            }
         }
     }
 }

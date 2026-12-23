@@ -14,10 +14,68 @@ func frameFor(_ rect: CGRect, top: CGFloat) -> CGRect {
     CGRect(x: rect.minX, y: top-rect.minY-40, width: rect.width, height: 40)
 }
 
-final class Controller: NSObject, NSApplicationDelegate {
+struct Host {
+    let id: Int
+    let rect: CGRect
+    let above: Int?
+}
+func hosts(_ windows: [Object], pid: Int) -> [Host] {
+    var result = [Host]()
+    var above: Int?
+    for w in windows {
+        guard w["kCGWindowLayer"] as? Int == 0, let id = w["kCGWindowNumber"] as? Int else { continue }
+        defer { above = id }
+        guard w["kCGWindowOwnerPID"] as? Int == pid,
+              let bounds = w["kCGWindowBounds"] as? [String:Any],
+              let rect = CGRect(dictionaryRepresentation:bounds as CFDictionary),
+              rect.width >= 640, rect.height >= 320 else { continue }
+        result.append(Host(id:id,rect:rect,above:above))
+    }
+    return result
+}
+
+@MainActor final class Overlay {
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless,.nonactivatingPanel],
                         backing: .buffered, defer: false)
     let label = NSTextField(labelWithString: Sample().label)
+    var active = false
+    init() {
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.level = .normal
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        let view = panel.contentView!
+        view.wantsLayer = true
+        label.font = NSFont.monospacedDigitSystemFont(ofSize:13,weight:.semibold)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(label)
+        NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo:view.centerXAnchor),
+                                     label.centerYAnchor.constraint(equalTo:view.centerYAnchor)])
+    }
+    func style(_ prefs: UserDefaults) {
+        label.textColor = rgb(prefs.integer(forKey:"text"))
+        let color = rgb(prefs.integer(forKey:"border")).withAlphaComponent(active ? 1 : 0.55)
+        panel.contentView?.layer?.borderColor = color.cgColor
+    }
+    func sync(_ host: Host, top: CGFloat, selected: Bool, prefs: UserDefaults) {
+        if !panel.isVisible || selected != active { active = selected; style(prefs) }
+        let frame = frameFor(host.rect,top:top)
+        if panel.frame != frame { panel.setFrame(frame,display:true) }
+        let width = 1/panel.backingScaleFactor
+        if panel.contentView?.layer?.borderWidth != width { panel.contentView?.layer?.borderWidth = width }
+        if !panel.isVisible || host.above != panel.windowNumber {
+            panel.order(.above, relativeTo:host.id)
+        }
+    }
+}
+
+final class Controller: NSObject, NSApplicationDelegate {
+    var overlays = [Int:Overlay]()
+    var latest = Sample().label
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let reader = LogReader()
     let queue = DispatchQueue(label:"monitor.logs", qos:.utility)
@@ -46,29 +104,13 @@ final class Controller: NSObject, NSApplicationDelegate {
             menu.addItem(withTitle:title,action:action,keyEquivalent:"").target = self
         }
         status.menu = menu
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.hidesOnDeactivate = false
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
-        let view = panel.contentView!
-        view.wantsLayer = true
-        label.font = NSFont.monospacedDigitSystemFont(ofSize:13,weight:.semibold)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(label)
-        NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo:view.centerXAnchor),
-                                     label.centerYAnchor.constraint(equalTo:view.centerYAnchor)])
-        apply()
         if !CommandLine.arguments.contains("--attach"), let url = bundle {
             NSWorkspace.shared.openApplication(at:url,configuration:NSWorkspace.OpenConfiguration(),completionHandler:nil)
         }
         Timer.scheduledTimer(withTimeInterval:1.0/60,repeats:true) { [weak self] _ in self?.tick() }
     }
     func apply() {
-        label.textColor = rgb(prefs.integer(forKey:"text"))
-        panel.contentView?.layer?.borderColor = rgb(prefs.integer(forKey:"border")).cgColor
+        for overlay in overlays.values { overlay.style(prefs) }
     }
     @objc func textColor() { choose("text") }
     @objc func borderColor() { choose("border") }
@@ -102,27 +144,35 @@ final class Controller: NSObject, NSApplicationDelegate {
             if target != nil { previouslyAttached = true }
             else if previouslyAttached || now.timeIntervalSince(launched)>45 { quit(); return }
         }
-        guard let app = target, app.isActive, let screen = NSScreen.screens.first,
-              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID) as? [Object],
-              let window = windows.first(where: { $0["kCGWindowOwnerPID"] as? Int == Int(app.processIdentifier)
-                && $0["kCGWindowLayer"] as? Int == 0 }),
-              let bounds = window["kCGWindowBounds"] as? [String:Any],
-              let rect = CGRect(dictionaryRepresentation:bounds as CFDictionary),
-              rect.width >= 640, rect.height >= 320 else {
-            if panel.isVisible { panel.orderOut(nil) }
-            return
+        let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
+        var visible = [Host]()
+        if let app = target, !app.isHidden,
+           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID) as? [Object] {
+            visible = hosts(windows,pid:Int(app.processIdentifier))
         }
-        let frame = frameFor(rect,top:screen.frame.maxY)
-        if panel.frame != frame { panel.setFrame(frame,display:true) }
-        let width = 1/panel.backingScaleFactor
-        if panel.contentView?.layer?.borderWidth != width { panel.contentView?.layer?.borderWidth = width }
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        let ids = Set(visible.map { $0.id })
+        for id in Array(overlays.keys) where !ids.contains(id) {
+            overlays.removeValue(forKey:id)?.panel.close()
+        }
+        for host in visible {
+            let overlay = overlays[host.id] ?? Overlay()
+            if overlays[host.id] == nil {
+                overlays[host.id] = overlay
+                overlay.label.stringValue = latest
+            }
+            overlay.sync(host,top:screenTop,selected:target?.isActive == true && host.id == visible.first?.id,prefs:prefs)
+        }
+        if visible.isEmpty { return }
         if !busy && now >= nextRead {
             busy = true
             nextRead = now.addingTimeInterval(1)
             queue.async {
                 let value = self.reader.latest()
-                DispatchQueue.main.async { self.label.stringValue = value; self.busy = false }
+                DispatchQueue.main.async {
+                    self.latest = value
+                    for overlay in self.overlays.values { overlay.label.stringValue = value }
+                    self.busy = false
+                }
             }
         }
     }
@@ -131,6 +181,13 @@ final class Controller: NSObject, NSApplicationDelegate {
 if CommandLine.arguments.contains("--test") {
     precondition(packed(rgb(0x0285FF)) == 0x0285FF)
     precondition(frameFor(CGRect(x:-10,y:120,width:900,height:640),top:1080).origin.y == 920)
+    func window(_ id:Int, _ pid:Int, _ width:Int) -> Object {
+        ["kCGWindowLayer":0,"kCGWindowNumber":id,"kCGWindowOwnerPID":pid,
+         "kCGWindowBounds":["X":0,"Y":0,"Width":width,"Height":500]]
+    }
+    let pair = hosts([window(1,9,800),window(2,9,240),window(3,8,900),window(4,9,900)],pid:9)
+    precondition(pair.map { $0.id } == [1,4] && pair.last?.above == 3)
+    precondition(hosts([window(4,9,900)],pid:9).count == 1)
     let log = Session()
     func feed(_ json:String) { log.parse(Data(json.utf8)) }
     feed(#"{"type":"session_meta","payload":{"originator":"Codex Desktop","source":"vscode"}}"#)

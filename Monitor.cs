@@ -69,11 +69,8 @@ class Monitor : Window {
     }
     static void Paint(Border bar,Usage data) {
         double speed=data.Speed;
-        string color=speed<=0 ? "#AE80EE" : speed>=50 ? "#C17AFF" : speed>=20 ? "#B475FF" : "#A77BFF";
-        var brush=(Brush)new BrushConverter().ConvertFromString(color);
-        ((System.Windows.Shapes.Path)bar.FindName("Bolt")).Fill=brush;
         var rate=(TextBlock)bar.FindName("Rate");
-        rate.Foreground=brush;
+
         rate.Text=speed>0 ? speed.ToString(speed>=1000?"0":"0.0",CultureInfo.InvariantCulture) : data.Running?"···":"—";
         ((TextBlock)bar.FindName("Delay")).Text=data.First<0 ? "—" :
             data.First.ToString(data.First>=100?"0":"0.0",CultureInfo.InvariantCulture)+"s";
@@ -83,11 +80,7 @@ class Monitor : Window {
     static Border TitleFrame(Border content) {
         content.HorizontalAlignment=HorizontalAlignment.Center;
         content.VerticalAlignment=VerticalAlignment.Center;
-        var result=new Border { Child=content, SnapsToDevicePixels=true };
-        result.SetBinding(Border.BorderBrushProperty,new System.Windows.Data.Binding("Fill") {
-            Source=content.FindName("Bolt")
-        });
-        return result;
+        return new Border { Child=content, SnapsToDevicePixels=true, BorderBrush=(Brush)new BrushConverter().ConvertFromString(ColorSettings.Blue) };
     }
     readonly Sessions sessions=new Sessions();
     readonly DispatcherTimer tick=new DispatcherTimer();
@@ -200,14 +193,18 @@ class Monitor : Window {
     [STAThread] static int Main(string[] args) {
         string mode=args.Length==0?"":args[0];
         if(mode=="--test-motion") return TestMotion();
-        if(mode=="--test") {
+        if(mode=="--test" || mode=="--ci") {
             try {
                 UsageTests.Run();
                 var data=new Sessions().Latest();
-                if(data.Updated==DateTime.MinValue) throw new Exception("No session");
+                if(data.Updated==DateTime.MinValue && mode=="--test") throw new Exception("No session");
                 var sample=Pill();
                 Paint(sample,new Usage{Seconds=20,Output=1370,First=1.8});
                 var preview=TitleFrame(sample);
+                ColorSettings.Apply(sample,preview,"#221144","#123456");
+                Paint(sample,new Usage{Seconds=20,Output=1370,First=1.8});
+                if(preview.BorderBrush.ToString()!="#FF123456" || ((TextBlock)sample.FindName("Rate")).Foreground.ToString()!="#FF221144") throw new Exception("Custom color mismatch");
+                ColorSettings.Apply(sample,preview,ColorSettings.Purple,ColorSettings.Blue);
                 preview.BorderThickness=new Thickness(1);
                 preview.Measure(new Size(800,40)); preview.Arrange(new Rect(0,0,800,40)); preview.UpdateLayout();
                 var bmp=new RenderTargetBitmap(800,40,96,96,PixelFormats.Pbgra32);
@@ -217,7 +214,10 @@ class Monitor : Window {
                 for(int y=0;y<40;y++) for(int x=0;x<800;x++) {
                     if(x>280 && x<520 && y>2 && y<37) continue;
                     bool edge=x==0 || x==799 || y==0 || y==39;
-                    if(pixels[4*(800*y+x)+3]!=(edge?255:0)) throw new Exception("Unexpected border width");
+                    int index=4*(800*y+x);
+                    if(pixels[index+3]!=(edge?255:0)) throw new Exception("Unexpected border width");
+                    if(edge && (pixels[index]!=255 || pixels[index+1]!=133 || pixels[index+2]!=2))
+                        throw new Exception("Expected a blue border");
                 }
                 var png=new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp));
                 using(var f=File.Create("preview.png")) png.Save(f);
@@ -233,7 +233,8 @@ class Monitor : Window {
             if(!created) return 0;
             var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
             app.MainWindow=new Monitor();
-            return app.Run();
+            var main=(Monitor)app.MainWindow;
+            using(var colors=new ColorSettings(main.bar,main.frame)) return app.Run();
         }
     }
 }

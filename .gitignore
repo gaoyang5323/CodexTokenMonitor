@@ -2,3 +2,5 @@ CodexTokenMonitor.exe
 test.txt
 motion-test.txt
 preview.png
+dist/
+CodexTokenMonitor-win-x64.zip

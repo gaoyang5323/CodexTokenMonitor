@@ -79,6 +79,16 @@ class Monitor : Window {
             data.First.ToString(data.First>=100?"0":"0.0",CultureInfo.InvariantCulture)+"s";
     }
     readonly Border bar=Pill();
+    readonly Border frame;
+    static Border TitleFrame(Border content) {
+        content.HorizontalAlignment=HorizontalAlignment.Center;
+        content.VerticalAlignment=VerticalAlignment.Center;
+        var result=new Border { Child=content, SnapsToDevicePixels=true };
+        result.SetBinding(Border.BorderBrushProperty,new System.Windows.Data.Binding("Fill") {
+            Source=content.FindName("Bolt")
+        });
+        return result;
+    }
     readonly Sessions sessions=new Sessions();
     readonly DispatcherTimer tick=new DispatcherTimer();
     IntPtr hwnd,active;
@@ -103,7 +113,8 @@ class Monitor : Window {
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
         ShowActivated=false; ShowInTaskbar=false; AllowsTransparency=true;
         Background=Brushes.Transparent; Topmost=true; IsHitTestVisible=false;
-        Content=bar; Width=bar.Width; Height=bar.Height;
+        frame=TitleFrame(bar);
+        Content=frame; Width=bar.Width; Height=40;
         Paint(bar,new Usage());
         hwnd=new WindowInteropHelper(this).EnsureHandle();
         SetWindowLong(hwnd,-20,GetWindowLong(hwnd,-20)|0x08000000|0x20|0x80);
@@ -142,10 +153,11 @@ class Monitor : Window {
         }
         double scale=GetDpiForWindow(fg)/96.0;
         if(r.R-r.L<640*scale || r.B-r.T<320*scale) { if(IsVisible) Hide(); return; }
-        int x=r.L+(r.R-r.L-(int)Math.Round(Width*scale))/2,y=r.T+(int)Math.Round(6*scale);
-        int width=(int)Math.Round(Width*scale),height=(int)Math.Round(Height*scale);
+        int x=r.L,y=r.T;
+        int width=r.R-r.L,height=(int)Math.Round(40*scale);
         bool resize=!IsVisible || width!=lastWidth || height!=lastHeight;
         if(resize || x!=lastX || y!=lastY) {
+            if(resize) frame.BorderThickness=new Thickness(1.0/scale);
             if(!IsVisible) { Left=x/scale; Top=y/scale; Show(); }
             // During translation, leave size, activation and Z order alone.
             if(SetWindowPos(hwnd,new IntPtr(-1),x,y,width,height,resize ? 0x10u : 0x15u)) {
@@ -195,9 +207,18 @@ class Monitor : Window {
                 if(data.Updated==DateTime.MinValue) throw new Exception("No session");
                 var sample=Pill();
                 Paint(sample,new Usage{Seconds=20,Output=1370,First=1.8});
-                sample.Measure(new Size(198,28)); sample.Arrange(new Rect(0,0,198,28)); sample.UpdateLayout();
-                var bmp=new RenderTargetBitmap(396,56,192,192,PixelFormats.Pbgra32);
-                bmp.Render(sample);
+                var preview=TitleFrame(sample);
+                preview.BorderThickness=new Thickness(1);
+                preview.Measure(new Size(800,40)); preview.Arrange(new Rect(0,0,800,40)); preview.UpdateLayout();
+                var bmp=new RenderTargetBitmap(800,40,96,96,PixelFormats.Pbgra32);
+                bmp.Render(preview);
+                var pixels=new byte[800*40*4];
+                bmp.CopyPixels(pixels,3200,0);
+                for(int y=0;y<40;y++) for(int x=0;x<800;x++) {
+                    if(x>280 && x<520 && y>2 && y<37) continue;
+                    bool edge=x==0 || x==799 || y==0 || y==39;
+                    if(pixels[4*(800*y+x)+3]!=(edge?255:0)) throw new Exception("Unexpected border width");
+                }
                 var png=new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp));
                 using(var f=File.Create("preview.png")) png.Save(f);
                 Paint(sample,data);

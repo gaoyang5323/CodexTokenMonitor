@@ -9,7 +9,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - shell: pwsh
@@ -19,20 +19,20 @@ jobs:
           Get-Content test.txt
           if ($p.ExitCode) { throw 'Tests failed' }
           Compress-Archive -LiteralPath CodexTokenMonitor.exe,install.ps1,restore.ps1,README.md -DestinationPath CodexTokenMonitor-win-x64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows
           path: |
             CodexTokenMonitor.exe
             CodexTokenMonitor-win-x64.zip
   mac:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: bash macOS/build.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: mac
           path: dist/CodexTokenMonitor-macOS-universal.zip

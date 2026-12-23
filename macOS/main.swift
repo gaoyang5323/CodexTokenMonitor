@@ -36,6 +36,7 @@ func hosts(_ windows: [Object], pid: Int) -> [Host] {
 
 // Created and updated by the controller's main run loop, never by the log queue.
 final class Overlay {
+    let badge = RestBadge()
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless,.nonactivatingPanel],
                         backing: .buffered, defer: false)
     let label = NSTextField(labelWithString: Sample().label)
@@ -78,6 +79,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     var overlays = [Int:Overlay]()
     var latest = Sample().label
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let reminder = Reminder()
     let reader = LogReader()
     let queue = DispatchQueue(label:"monitor.logs", qos:.utility)
     let prefs = UserDefaults.standard
@@ -100,6 +102,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         prefs.register(defaults:defaults)
         status.button?.image = NSImage(systemSymbolName:"speedometer",accessibilityDescription:"Codex Token Monitor")
         let menu = NSMenu()
+        reminder.install(in:menu)
         for (title,action) in [("文字颜色…",#selector(textColor)),("边框颜色…",#selector(borderColor)),
                                ("恢复默认颜色",#selector(reset)),("退出速率条",#selector(quit))] {
             menu.addItem(withTitle:title,action:action,keyEquivalent:"").target = self
@@ -142,7 +145,7 @@ final class Controller: NSObject, NSApplicationDelegate {
             target = NSWorkspace.shared.runningApplications.first {
                 $0.bundleIdentifier == "com.openai.codex" || $0.bundleURL?.lastPathComponent == "Codex.app"
             }
-            if target != nil { previouslyAttached = true }
+            if let app = target { previouslyAttached = true; reminder.start(app.launchDate ?? now) }
             else if previouslyAttached || now.timeIntervalSince(launched)>45 { quit(); return }
         }
         let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
@@ -153,6 +156,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         let ids = Set(visible.map { $0.id })
         for id in Array(overlays.keys) where !ids.contains(id) {
+            overlays[id]?.badge.hide()
             overlays.removeValue(forKey:id)?.panel.close()
         }
         for host in visible {
@@ -162,6 +166,7 @@ final class Controller: NSObject, NSApplicationDelegate {
                 overlay.label.stringValue = latest
             }
             overlay.sync(host,top:screenTop,selected:target?.isActive == true && host.id == visible.first?.id,prefs:prefs)
+            overlay.badge.sync(overlay.panel,reminder:reminder,now:now,tint:overlay.label.textColor ?? .labelColor)
         }
         if visible.isEmpty { return }
         if !busy && now >= nextRead {
@@ -180,6 +185,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 }
 
 if CommandLine.arguments.contains("--test") {
+    RestClock.test()
     precondition(packed(rgb(0x0285FF)) == 0x0285FF)
     precondition(frameFor(CGRect(x:-10,y:120,width:900,height:640),top:1080).origin.y == 920)
     func window(_ id:Int, _ pid:Int, _ width:Int) -> Object {

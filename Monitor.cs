@@ -86,6 +86,22 @@ class Monitor : Window {
         content.VerticalAlignment=VerticalAlignment.Center;
         return new Border { Child=content, SnapsToDevicePixels=true, BorderBrush=(Brush)new BrushConverter().ConvertFromString(ColorSettings.Blue) };
     }
+    internal static void PassThrough(IntPtr w,bool pass) {
+        int style=GetWindowLong(w,-20)|0x08000000|0x80;
+        SetWindowLong(w,-20,pass ? style|0x20 : style&~0x20);
+    }
+    internal static void PlaceBadge(IntPtr w, IntPtr guide,int x,int y,int width,int height) {
+        var above=GetWindow(guide,3);
+        RectI r;
+        if(above==w && GetWindowRect(w,out r) && r.L==x && r.T==y && r.R-r.L==width && r.B-r.T==height) return;
+        if(above!=IntPtr.Zero && (GetWindowLong(above,-20)&8)!=0) above=IntPtr.Zero;
+        SetWindowPos(w,above==w?IntPtr.Zero:above,x,y,width,height,above==w?0x214u:0x210u);
+    }
+    static DateTime Opened(IntPtr w) {
+        int pid; GetWindowThreadProcessId(w,out pid);
+        try { using(var proc=Process.GetProcessById(pid)) return proc.StartTime.ToUniversalTime(); }
+        catch(Exception) { return DateTime.UtcNow; }
+    }
     sealed class Manager {
         readonly Sessions sessions=new Sessions();
         readonly DispatcherTimer tick=new DispatcherTimer();
@@ -115,7 +131,8 @@ class Monitor : Window {
                 }
                 foreach(var host in hosts) {
                     if(views.ContainsKey(host)) continue;
-                    var v=new Monitor();
+                    if(!attached) colors.Clock.Start(Opened(host));
+                    var v=new Monitor(colors.Clock);
                     views.Add(host,v);
                     v.Track(host);
                     colors.Style(v.bar,v.frame);
@@ -156,7 +173,9 @@ class Monitor : Window {
         if(source==hook && w==watched && obj==0 && child==0 && IsVisible &&
             IsWindowVisible(w) && !IsIconic(w)) Align(w);
     }
-    Monitor() {
+    readonly RestBadge badge;
+    Monitor(RestClock clock=null) {
+        if(clock!=null) badge=new RestBadge(clock);
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
         ShowActivated=false; ShowInTaskbar=false; AllowsTransparency=true;
         Background=Brushes.Transparent; Topmost=false; IsHitTestVisible=false;
@@ -166,7 +185,8 @@ class Monitor : Window {
         hwnd=new WindowInteropHelper(this).EnsureHandle();
         SetWindowLong(hwnd,-20,GetWindowLong(hwnd,-20)|0x08000000|0x20|0x80);
         onLocation=Moved;
-        Closed+=delegate { Track(IntPtr.Zero); };
+        Closed+=delegate { Track(IntPtr.Zero); if(badge!=null) badge.Close(); };
+        IsVisibleChanged+=delegate { if(!IsVisible && badge!=null) badge.Hide(); };
     }
     void Sync(IntPtr host,IntPtr foreground) {
         int cloaked;
@@ -181,6 +201,7 @@ class Monitor : Window {
             brush.Opacity=alpha;
             frame.BorderBrush=brush;
         }
+        if(badge!=null) badge.Update(DateTime.UtcNow,((TextBlock)bar.FindName("Rate")).Foreground);
         Align(host);
         if(!IsVisible) return;
         // Stay immediately above this host, below any windows covering it.
@@ -188,6 +209,7 @@ class Monitor : Window {
         if(above==hwnd) return;
         if(above!=IntPtr.Zero && (GetWindowLong(above,-20)&8)!=0) above=IntPtr.Zero;
         SetWindowPos(hwnd,above,0,0,0,0,0x213);
+        if(badge!=null) badge.Place(hwnd,lastX,lastY,lastWidth,GetDpiForWindow(host)/96.0);
     }
     void Align(IntPtr fg) {
         RectI r;
@@ -207,6 +229,7 @@ class Monitor : Window {
                 lastX=x; lastY=y; lastWidth=width; lastHeight=height;
             }
         }
+        if(badge!=null) badge.Place(hwnd,x,y,width,scale);
     }
     static void Launch() {
         Process.Start("explorer.exe",@"shell:AppsFolder\"+family+"!App");
@@ -222,20 +245,32 @@ class Monitor : Window {
         first.Show(); second.Show();
         var a=new WindowInteropHelper(first).Handle;
         var b=new WindowInteropHelper(second).Handle;
-        var one=new Monitor {Opacity=0};
-        var two=new Monitor {Opacity=0};
+        var clock=new RestClock(60);
+        clock.Start(DateTime.UtcNow);
+        var one=new Monitor(clock) {Opacity=0};
+        var two=new Monitor(clock) {Opacity=0};
         try {
             one.Sync(a,a); two.Sync(b,a);
             if(!one.IsVisible || !two.IsVisible || one.frame.BorderBrush.Opacity!=1 ||
                two.frame.BorderBrush.Opacity!=0.55) throw new Exception("Pair visibility or focus");
             if(GetWindow(a,3)!=one.hwnd || GetWindow(b,3)!=two.hwnd) throw new Exception("Window stacking");
+            if(!one.badge.IsVisible || !two.badge.IsVisible || (GetWindowLong(one.badge.Handle,-20)&32)==0)
+                throw new Exception("Countdown pass-through");
+            clock.TryNow();
+            one.Sync(a,a); two.Sync(b,a);
+            if((GetWindowLong(one.badge.Handle,-20)&32)!=0 || (GetWindowLong(two.badge.Handle,-20)&32)!=0 ||
+                (GetWindowLong(one.hwnd,-20)&32)==0) throw new Exception("Reminder click target");
+            one.badge.Restart();
+            one.Sync(a,a); two.Sync(b,a);
+            if(clock.Left(DateTime.UtcNow)<3598 || (GetWindowLong(two.badge.Handle,-20)&32)==0)
+                throw new Exception("Shared restart");
             int x=one.lastX,y=two.lastY;
             SetWindowPos(a,IntPtr.Zero,-11100,-11300,0,0,0x15);
             one.Sync(a,b); two.Sync(b,b);
             if(one.lastX==x || two.lastY!=y || two.frame.BorderBrush.Opacity!=1)
                 throw new Exception("Independent movement");
             first.Hide(); one.Sync(a,b);
-            if(one.IsVisible || !two.IsVisible) throw new Exception("Independent hide");
+            if(one.IsVisible || one.badge.IsVisible || !two.IsVisible || !two.badge.IsVisible) throw new Exception("Independent hide");
             first.Show(); one.Sync(a,b);
             if(!one.IsVisible || !two.IsVisible) throw new Exception("Independent restore");
         } finally { one.Close(); two.Close(); first.Close(); second.Close(); }
@@ -275,7 +310,7 @@ class Monitor : Window {
         }
         if(mode=="--test" || mode=="--ci") {
             try {
-                UsageTests.Run();
+                UsageTests.Run(); RestClock.Test();
                 var data=mode=="--ci" ? new Usage{Seconds=20,Output=1370,First=1.8} : new Sessions().Latest();
                 if(data.Updated==DateTime.MinValue && mode=="--test") throw new Exception("No session");
                 var sample=Pill();

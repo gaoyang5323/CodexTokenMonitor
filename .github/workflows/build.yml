@@ -9,7 +9,7 @@ on:
         options: [macos-latest, macos-26-intel]
         default: macos-latest
       publish:
-        description: Publish v1.2.0 after both builds pass
+        description: Publish v1.3.0 after both builds pass
         type: boolean
         default: false
 permissions:
@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency: publish-v1-2-0
+    concurrency: publish-v1-3-0
     steps:
       - uses: actions/download-artifact@v6
         with:
@@ -68,6 +68,8 @@ jobs:
           unzip -t CodexTokenMonitor-win-x64.zip
           unzip -t CodexTokenMonitor-macOS-universal.zip
           cat > notes.md <<'EOF'
+          新增休息提醒。默认从 Codex 启动起计时 60 分钟，在后台也继续。到点后点击橙色「休息一下」即可重计。可在系统托盘或菜单栏设置 1–720 分钟、试提醒或关闭。
+
           多窗口支持。每个 Codex 窗口单独跟随、隐藏和恢复。前台边框使用自选颜色，后台边框降至 55% 不透明度。各窗口共享最近发起请求的会话速率和 TTFT，无法按窗口区分会话。
 
           - Windows x64 用户双击 EXE，右键托盘信息图标改色。Windows ZIP 附带快捷方式安装脚本。
@@ -76,4 +78,4 @@ jobs:
           无需 API Key，仅读取本地 Codex 会话。Windows 版未签名，Mac 版未获 Apple 公证。
           [安装、编译与限制](https://github.com/gaoyang5323/CodexTokenMonitor#readme)
           EOF
-          gh release create v1.2.0 "${files[@]}" SHA256SUMS.txt --target "$GITHUB_SHA" --title "Codex Token Monitor v1.2.0 · Windows & macOS" --notes-file notes.md
+          gh release create v1.3.0 "${files[@]}" SHA256SUMS.txt --target "$GITHUB_SHA" --title "Codex Token Monitor v1.3.0 · Windows & macOS" --notes-file notes.md

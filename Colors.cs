@@ -11,6 +11,7 @@ sealed class ColorSettings : IDisposable {
                                      "CodexTokenMonitor","colors.txt");
     readonly Forms.NotifyIcon icon;
     readonly Forms.ContextMenuStrip menu=new Forms.ContextMenuStrip();
+    public readonly RestClock Clock=RestClock.Load();
     public event Action Changed;
     public void Style(Border bar,Border frame) { Apply(bar,frame,text,outline); }
     string text=Purple,outline=Blue;
@@ -29,6 +30,8 @@ sealed class ColorSettings : IDisposable {
             var lines=File.ReadAllLines(file);
             if(lines.Length==2 && Valid(lines[0]) && Valid(lines[1])) { text=lines[0]; outline=lines[1]; }
         } catch(IOException) {} catch(UnauthorizedAccessException) {}
+        Clock.AddMenu(menu);
+        menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("文字颜色…",null,delegate { Choose(true); });
         menu.Items.Add("边框颜色…",null,delegate { Choose(false); });
         menu.Items.Add("恢复默认颜色",null,delegate { text=Purple; outline=Blue; Save(); });

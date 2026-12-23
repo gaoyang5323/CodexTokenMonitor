@@ -111,6 +111,18 @@ sealed class RestBadge : Window {
         clock.Reset(DateTime.UtcNow);
         Hide();
     }
+    Glass glass;
+    public void Theme(Glass g) {
+        glass=g;
+        RefreshSurface();
+    }
+    void RefreshSurface() {
+        if(glass!=null) glass.Capsule(chip,due);
+        else {
+            chip.BorderThickness=new Thickness(0); chip.BorderBrush=null;
+            chip.Background=due?Brushes.DarkOrange:Brushes.Transparent;
+        }
+    }
     public void Update(DateTime now, Brush tint) {
         int left=clock.Left(now);
         if(left<0) { if(IsVisible) Hide(); remaining=left; return; }
@@ -119,15 +131,16 @@ sealed class RestBadge : Window {
             Monitor.PassThrough(Handle,!due);
             Cursor=due?Cursors.Hand:Cursors.Arrow;
             label.Text=due?"休息一下":String.Format("☕ {0:00}:{1:00}",left/60,left%60);
-            chip.Background=due?Brushes.DarkOrange:Brushes.Transparent;
+            RefreshSurface();
             chip.ToolTip=due?"点击重新计时":null;
         }
         label.Foreground=due?Brushes.Black:tint;
         chip.Opacity=due ? 0.78+0.22*Math.Cos(now.TimeOfDay.TotalSeconds*Math.PI) : 1;
     }
+    public const int RightInset=166;
     public void Place(IntPtr guide,int x,int y,int width,double scale) {
         if(remaining<0) return;
-        int left=x+width-(int)Math.Round(Math.Min(258.0,width/scale/2-101)*scale);
+        int left=x+width-(int)Math.Round((RightInset+Width)*scale);
         int top=y+(int)Math.Round(8*scale);
         if(!IsVisible) { Left=left/scale; Top=top/scale; Show(); }
         Monitor.PlaceBadge(Handle,guide,left,top,(int)Math.Round(80*scale),(int)Math.Round(24*scale));

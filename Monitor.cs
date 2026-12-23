@@ -71,7 +71,27 @@ class Monitor : Window {
         using(var s=typeof(Monitor).Assembly.GetManifestResourceStream("Pill.xaml"))
             return (Border)System.Windows.Markup.XamlReader.Load(s);
     }
+    internal static void PaintQuota(Border bar,double? remaining) {
+        var label=(TextBlock)bar.FindName("Quota");
+        string value=remaining.HasValue ? remaining.Value.ToString("0.#",CultureInfo.InvariantCulture)+"%" : "—";
+        if(label.Text==value) return;
+        label.Text=value;
+        var arc=(System.Windows.Shapes.Path)bar.FindName("QuotaArc");
+        double fraction=remaining.GetValueOrDefault()/100;
+        if(fraction<=0) { arc.Data=null; return; }
+        if(fraction>=1) { arc.Data=new EllipseGeometry(new Point(7,7),6,6); return; }
+        var path=new StreamGeometry();
+        double angle=2*Math.PI*fraction;
+        using(var pen=path.Open()) {
+            pen.BeginFigure(new Point(7,1),false,false);
+            pen.ArcTo(new Point(7+6*Math.Sin(angle),7-6*Math.Cos(angle)),new Size(6,6),
+                0,fraction>0.5,SweepDirection.Clockwise,true,false);
+        }
+        path.Freeze();
+        arc.Data=path;
+    }
     static void Paint(Border bar,Usage data) {
+        PaintQuota(bar,data.RemainingPercent);
         double speed=data.Speed;
         var rate=(TextBlock)bar.FindName("Rate");
 
@@ -84,7 +104,7 @@ class Monitor : Window {
     static Border TitleFrame(Border content) {
         content.HorizontalAlignment=HorizontalAlignment.Center;
         content.VerticalAlignment=VerticalAlignment.Center;
-        return new Border { Child=content, SnapsToDevicePixels=true, BorderBrush=(Brush)new BrushConverter().ConvertFromString(ColorSettings.Blue) };
+        return new Border { Child=Glass.Row(content), SnapsToDevicePixels=true, BorderBrush=(Brush)new BrushConverter().ConvertFromString(ColorSettings.Blue) };
     }
     internal static void PassThrough(IntPtr w,bool pass) {
         int style=GetWindowLong(w,-20)|0x08000000|0x80;
@@ -118,7 +138,7 @@ class Monitor : Window {
             tick.Tick+=Tick; tick.Start();
         }
         void RefreshColors() {
-            foreach(var v in views.Values) colors.Style(v.bar,v.frame);
+            foreach(var v in views.Values) colors.Style(v.bar,v.frame,v.badge);
         }
         void Tick(object sender,EventArgs e) {
             var now=DateTime.UtcNow;
@@ -135,7 +155,7 @@ class Monitor : Window {
                     var v=new Monitor(colors.Clock);
                     views.Add(host,v);
                     v.Track(host);
-                    colors.Style(v.bar,v.frame);
+                    colors.Style(v.bar,v.frame,v.badge);
                     Paint(v.bar,latest);
                 }
                 if(hosts.Count>0) { seen=now; attached=true; }
@@ -222,7 +242,11 @@ class Monitor : Window {
         int width=r.R-r.L,height=(int)Math.Round(40*scale);
         bool resize=!IsVisible || width!=lastWidth || height!=lastHeight;
         if(resize || x!=lastX || y!=lastY) {
-            if(resize) frame.BorderThickness=new Thickness(1.0/scale);
+            if(resize) {
+                frame.BorderThickness=new Thickness(1.0/scale);
+                // Keep the meter centered unless a narrow window requires space for the reminder.
+                ((TranslateTransform)bar.RenderTransform).X=Math.Min(0,width/scale/2-RestBadge.RightInset-80-bar.Width/2-4);
+            }
             if(!IsVisible) { Left=x/scale; Top=y/scale; Show(); }
             // During translation, leave size, activation and Z order alone.
             if(SetWindowPos(hwnd,IntPtr.Zero,x,y,width,height,resize ? 0x14u : 0x15u)) {
@@ -250,6 +274,11 @@ class Monitor : Window {
         var one=new Monitor(clock) {Opacity=0};
         var two=new Monitor(clock) {Opacity=0};
         try {
+            var custom=Glass.Custom("#0A87F7");
+            Glass.Themes[0].Paint(one.bar,one.frame,null);
+            one.badge.Theme(Glass.Themes[0]);
+            custom.Paint(two.bar,two.frame,null);
+            two.badge.Theme(custom);
             one.Sync(a,a); two.Sync(b,a);
             if(!one.IsVisible || !two.IsVisible || one.frame.BorderBrush.Opacity!=1 ||
                two.frame.BorderBrush.Opacity!=0.55) throw new Exception("Pair visibility or focus");
@@ -310,11 +339,16 @@ class Monitor : Window {
         }
         if(mode=="--test" || mode=="--ci") {
             try {
+                Glass.Preview(Pill);
                 UsageTests.Run(); RestClock.Test();
                 var data=mode=="--ci" ? new Usage{Seconds=20,Output=1370,First=1.8} : new Sessions().Latest();
                 if(data.Updated==DateTime.MinValue && mode=="--test") throw new Exception("No session");
                 var sample=Pill();
                 Paint(sample,new Usage{Seconds=20,Output=1370,First=1.8});
+                PaintQuota(sample,100);
+                if(!(((System.Windows.Shapes.Path)sample.FindName("QuotaArc")).Data is EllipseGeometry)) throw new Exception("Full ring");
+                PaintQuota(sample,0);
+                if(((System.Windows.Shapes.Path)sample.FindName("QuotaArc")).Data!=null) throw new Exception("Empty ring");
                 var preview=TitleFrame(sample);
                 ColorSettings.Apply(sample,preview,"#221144","#123456");
                 Paint(sample,new Usage{Seconds=20,Output=1370,First=1.8});
@@ -327,7 +361,7 @@ class Monitor : Window {
                 var pixels=new byte[800*40*4];
                 bmp.CopyPixels(pixels,3200,0);
                 for(int y=0;y<40;y++) for(int x=0;x<800;x++) {
-                    if(x>280 && x<520 && y>2 && y<37) continue;
+                    if(x>258 && x<542 && y>2 && y<37) continue;
                     bool edge=x==0 || x==799 || y==0 || y==39;
                     int index=4*(800*y+x);
                     if(pixels[index+3]!=(edge?255:0)) throw new Exception("Unexpected border width");
@@ -338,7 +372,7 @@ class Monitor : Window {
                 using(var f=File.Create("preview.png")) png.Save(f);
                 Paint(sample,data);
                 File.WriteAllText("test.txt","Window="+Hosts().Count+" Start="+data.Start.ToString("o")+" First="+data.First+
-                    " Label="+((TextBlock)sample.FindName("Delay")).Text);
+                    " Label="+((TextBlock)sample.FindName("Delay")).Text+" "+data.Quota);
                 return 0;
             } catch(Exception ex) { File.WriteAllText("test.txt",ex.ToString()); return 1; }
         }

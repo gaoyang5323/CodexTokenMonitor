@@ -11,6 +11,15 @@ static class UsageTests {
             string start="{\"timestamp\":\"2026-01-01T10:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n";
             string count="{\"timestamp\":\"2026-01-01T10:00:15Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"output_tokens\":5070},\"last_token_usage\":{\"output_tokens\":1370}}}}\n";
             string done="{\"timestamp\":\"2026-01-01T10:00:20Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"duration_ms\":20000,\"time_to_first_token_ms\":1800}}\n";
+            var q=new Usage();
+            q.Feed(meta); q.Feed(start); q.Feed(count);
+            var limit=count.Replace("\"info\":","\"rate_limits\":{\"limit_id\":\"codex\",\"primary\":{\"window_minutes\":10080,\"used_percent\":47.0,\"resets_at\":4102444800}},\"info\":");
+            q.Feed(limit.Replace("4102444800","1"));
+            if(q.Quota!="额度剩余 —") throw new Exception("Expired quota");
+            q.Feed(limit);
+            if(q.Quota!="周额度剩余 53%" || q.Output!=1370) throw new Exception("Quota-only update");
+            q.Feed(limit.Replace("47.0","100.0"));
+            if(q.Quota!="周额度剩余 0%") throw new Exception("Exhausted quota");
             var reader=new Reader();
             File.WriteAllText(path,meta+start+count.Substring(0,10),utf);
             reader.Read(path);

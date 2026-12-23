@@ -1,10 +1,11 @@
 <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
- Width="198" Height="28" Background="Transparent" Padding="1"
+ Width="274" RenderTransformOrigin="0.5,0.5" Height="28" Background="Transparent" Padding="1"
  TextElement.FontFamily="Segoe UI" TextElement.FontSize="12" TextOptions.TextFormattingMode="Display">
+ <Border.RenderTransform><TranslateTransform X="0"/></Border.RenderTransform>
  <Grid Margin="10,0">
   <Grid.ColumnDefinitions>
    <ColumnDefinition Width="16"/><ColumnDefinition Width="70"/><ColumnDefinition Width="12"/>
-   <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/>
+   <ColumnDefinition Width="36"/><ColumnDefinition Width="44"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/>
   </Grid.ColumnDefinitions>
   <Path Name="Bolt" VerticalAlignment="Center" Fill="#B070FF" Data="M 8,0 L 1,8 L 6,8 L 4,15 L 13,5 L 8,5 Z"/>
   <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -14,5 +15,16 @@
   <Border Grid.Column="2" Width="1" Height="13" Background="#42CAC0DE"/>
   <TextBlock Name="Caption" Grid.Column="3" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Center" FontWeight="SemiBold" Foreground="#B388FA" Text="TTFT"/>
   <TextBlock Grid.Column="4" Name="Delay" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#BB83FF" FontWeight="Bold" Text="1.8s"/>
+  <Border Grid.Column="5" Width="1" Height="13" Background="#85ACACBF"/>
+  <Grid Grid.Column="6" VerticalAlignment="Center" Margin="3,0,0,0">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="15"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <Grid Width="14" Height="14">
+    <Ellipse Name="QuotaTrack" StrokeThickness="2" Opacity="0.25"/>
+    <Path Name="QuotaArc" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+   </Grid>
+   <Viewbox Grid.Column="1" Margin="4,0,0,0" StretchDirection="DownOnly" HorizontalAlignment="Left">
+    <TextBlock Name="Quota" FontWeight="Bold" FontSize="12" Text="—"/>
+   </Viewbox>
+  </Grid>
  </Grid>
 </Border>

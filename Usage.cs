@@ -22,6 +22,29 @@ class Usage {
         long n;
         return long.TryParse(Convert.ToString(Get(o,key)),out n) ? n : -1;
     }
+    static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
+    string quota="额度剩余 —";
+    double remaining;
+    public double? RemainingPercent { get { return expires>(DateTime.UtcNow-Epoch).TotalSeconds ? (double?)remaining : null; } }
+    long expires;
+    public string Quota { get { return expires>(DateTime.UtcNow-Epoch).TotalSeconds ? quota : "额度剩余 —"; } }
+    void ReadLimits(object limits) {
+        if(Get(limits,"limit_id") as string!="codex") return;
+        foreach(var key in new[]{"primary","secondary"}) {
+            var window=Get(limits,key);
+            long minutes=Number(window,"window_minutes"),reset=Number(window,"resets_at");
+            double used;
+            if(minutes<=0 || reset<=(DateTime.UtcNow-Epoch).TotalSeconds ||
+               !double.TryParse(Convert.ToString(Get(window,"used_percent"),CultureInfo.InvariantCulture),
+                   NumberStyles.Float,CultureInfo.InvariantCulture,out used) ||
+               double.IsNaN(used) || used<0 || used>100) continue;
+            string period=minutes==10080?"周":minutes==1440?"日":minutes%60==0?(minutes/60)+"h":minutes+"m";
+            remaining=100-used;
+            quota=period+"额度剩余 "+(100-used).ToString("0.#",CultureInfo.InvariantCulture)+"%";
+            expires=reset;
+            break;
+        }
+    }
     public double Speed { get { return Seconds>0 && Output>0 ? Output/Seconds : 0; } }
     public void Feed(string line) {
         if(line.Length>131072 || !(line.Contains("\"session_meta\"") || line.Contains("\"token_count\"") ||
@@ -47,6 +70,7 @@ class Usage {
                 turn=id; Start=Updated=stamp; Seconds=Output=0; Running=true;
                 break;
             case "token_count":
+                ReadLimits(Get(p,"rate_limits"));
                 var info=Get(p,"info");
                 long total=Number(Get(info,"total_token_usage"),"output_tokens");
                 long last=Number(Get(info,"last_token_usage"),"output_tokens");

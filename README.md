@@ -2,6 +2,17 @@
 
 用一圈 **1 像素蓝线** 标出 Codex 窗口顶栏，方便找到拖动位置。沿顶栏空白处按住鼠标拖动即可移动原窗口。中央显示输出速率、首字等待时间和剩余额度。新数据到达前保留各项最近一次有效读数，过期额度标注「上次」。透明浮层不拦截鼠标，原有按钮和可拖动区域保持不变。
 
+## 随 Codex 自动启动（master 构建）
+
+首次双击时选择「开启」或「是」。之后从桌面、任务栏、开始菜单或 Dock 打开 Codex 都能显示速率条。登录系统时只加载监听程序。关闭 Codex 后浮层消失，托盘或菜单栏保留图标，每秒检查一次，空闲时不再读取会话。再次打开 Codex 时重新计算休息时间。
+
+- Windows 会复制 EXE 至 `%LOCALAPPDATA%\CodexTokenMonitor`，并在当前用户的启动文件夹创建 `CodexTokenMonitor.lnk`。无需改动原版 Codex。首次运行的下载文件在退出后可删除。
+- macOS 请先将应用移入「应用程序」。如系统提示授权，请在「系统设置」的登录项中允许该应用。启用后直接打开 Codex 即可。
+- 选择取消可继续手动使用。右键 Windows 托盘图标或点击 Mac 菜单栏图标，可切换「随 Codex 自动启动」。关闭开关会移除登录项。「退出速率条」仅停止本次运行，再次登录或手动打开速率条即可恢复。
+- 「卸载速率条」需要确认，移除登录项和本工具的安装副本（Mac 移至废纸篓），保留个人设置、下载文件及 Codex。Windows 更新前请先从托盘退出。
+
+旧版 v1.3.0 不含此功能。可从 [Actions](https://github.com/gaoyang5323/CodexTokenMonitor/actions/workflows/build.yml) 中选择最新成功构建，登录 GitHub 后下载对应平台的 Artifacts，或按文末说明编译。
+
 ## 休息提醒
 
 右侧倒计时从 Codex 进程启动时算起，默认 60 分钟。切换到后台、最小化或离开电脑时也会计时。到点后，顶栏显示缓慢变亮变暗的橙色「休息一下」。点击任意一个窗口的提醒，所有窗口同步重新计时。倒计时不会拦截鼠标，只有到点后的按钮接收点击。窗口隐藏时不会弹出独立通知。
@@ -31,13 +42,13 @@ Mac 版用 AppKit 显示浮层，通过系统窗口列表读取可见 Codex 窗�
 
 1. 从 [最新版 Release](https://github.com/gaoyang5323/CodexTokenMonitor/releases/latest) 下载 **CodexTokenMonitor.exe**。需要安装脚本时下载 **CodexTokenMonitor-win-x64.zip** 并完整解压。
 2. 双击 EXE，同时打开 Codex 和速率条。在 Codex 窗口中发送一条消息，等待本地日志更新。
-3. 想每天使用，可将 EXE 放在固定目录，右键创建快捷方式，以后从这个快捷方式启动。原 Codex 图标仍按原来的方式工作。
+3. 如使用支持自动启动的版本，请按上方说明选择是否开启。
 
 ## Windows 其他集成方法
 
-- **仅附加到已打开的 Codex**。在程序所在文件夹打开 PowerShell，执行 `.\CodexTokenMonitor.exe --attach`。未找到窗口时约 45 秒后自动退出。
+- **仅附加到已打开的 Codex**。在程序所在文件夹打开 PowerShell，执行 `.\CodexTokenMonitor.exe --attach`。未开启自动启动时，约 45 秒未找到窗口会自动退出。
 - **安装到当前账户**。在解压目录运行 `.\install.ps1`。脚本将程序复制到 `%LOCALAPPDATA%\CodexTokenMonitor`，在桌面和开始菜单创建独立的 **Codex + Token Monitor** 快捷方式。无需管理员权限。若系统不允许运行脚本，可直接使用便携版。
-- **更新和移除**。关闭所有 Codex 窗口，等待速率条退出。便携版直接替换或删除 EXE。脚本安装版重新运行安装脚本更新，运行 `.\restore.ps1` 移除本工具及其快捷方式。旧版覆盖过的快捷方式会从备份恢复。
+- **更新和移除**。从托盘退出速率条。便携版直接替换或删除 EXE。脚本安装版重新运行安装脚本更新，运行 `.\restore.ps1` 移除本工具及其快捷方式。旧版覆盖过的快捷方式会从备份恢复。
 
 ## 工作原理与限制
 
@@ -46,7 +57,7 @@ Windows 版通过 Windows 应用包 OpenAI.Codex_2p2nqsd0c76g0!App 启动客户�
 统计仅在本机完成，读取 `CODEX_HOME\sessions`，默认是 `%USERPROFILE%\.codex\sessions` 中的 JSONL 文件。不上传日志，不需要 API Key，不修改 Codex 安装目录。
 
 - **t/s** 使用本轮累计输出 Token 数除以本轮经过的秒数，包含等待和工具调用时间，随日志刷新。它是整轮平均速度。
-- **TTFT** 读取 task_complete 中的 time_to_first_token_ms，显示为秒。当前轮未结束时保留该会话上一次有效测量，没有数据时显示短横线。
+- **TTFT** 读取 task_complete 中的 time_to_first_token_ms，显示为秒。当前轮未结束时保留该会话上一次有效测量，没有历史数据时显示「待测」。
 - **多个对话** 在最近修改的 80 个日志文件中选择最近发起请求的桌面用户会话。切换历史对话不会切换统计。工具无法识别当前选中的标签页。
 
 适配 Windows 10/11 x64、.NET Framework 4.8 和具有上述包标识及日志结构的 Codex 桌面版。暂不支持 Linux、网页、CLI、IDE 扩展或非打包客户端。Windows 程序未签名，可对照发布页提供的 SHA-256 或自行编译。

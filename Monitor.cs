@@ -131,10 +131,11 @@ class Monitor : Window {
         bool attached,busy;
         IntPtr active;
         Usage latest=new Usage();
-        public Manager(ColorSettings settings) {
+        readonly Integration startup;
+        public Manager(ColorSettings settings,Integration integration) {
+            startup=integration;
             colors=settings;
-            try { latest=sessions.Latest(); }
-            catch(IOException) {} catch(UnauthorizedAccessException) {}
+
             colors.Changed+=RefreshColors;
             tick.Interval=TimeSpan.FromMilliseconds(100);
             tick.Tick+=Tick; tick.Start();
@@ -153,14 +154,16 @@ class Monitor : Window {
                 }
                 foreach(var host in hosts) {
                     if(views.ContainsKey(host)) continue;
-                    if(!attached) colors.Clock.Start(Opened(host));
+                    if(!attached) colors.Clock.Reset(Opened(host));
                     var v=new Monitor(colors.Clock);
                     views.Add(host,v);
                     v.Track(host);
                     colors.Style(v.bar,v.frame,v.badge);
                     Paint(v.bar,latest);
                 }
+                tick.Interval=TimeSpan.FromMilliseconds(hosts.Count>0 ? 100 : 1000);
                 if(hosts.Count>0) { seen=now; attached=true; }
+                else if(startup.Enabled) { attached=false; return; }
                 else if((now-seen).TotalSeconds>(attached?3:45)) {
                     tick.Stop(); Application.Current.Shutdown(); return;
                 }
@@ -342,7 +345,7 @@ class Monitor : Window {
         if(mode=="--test" || mode=="--ci") {
             try {
                 Glass.Preview(Pill);
-                UsageTests.Run(); RestClock.Test();
+                Integration.Test(); UsageTests.Run(); RestClock.Test();
                 foreach(var theme in Glass.Themes) using(var tray=ColorSettings.MakeIcon(theme))
                     if(tray.Handle==IntPtr.Zero) throw new Exception("Invalid tray icon");
                 var data=mode=="--ci" ? new Usage{Seconds=20,Output=1370,First=1.8} : new Sessions().Latest();
@@ -382,11 +385,14 @@ class Monitor : Window {
         }
         bool created;
         using(var guard=new Mutex(true,@"Local\CodexTokenMonitor_v1",out created)) {
-            if(mode!="--attach") Launch();
+            if(mode=="" && Hosts().Count==0) Launch();
             if(!created) return 0;
             var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
-            using(var colors=new ColorSettings()) {
-                var manager=new Manager(colors);
+            var startup=new Integration(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CodexTokenMonitor"),
+                Environment.GetFolderPath(Environment.SpecialFolder.Startup));
+            if(mode=="--watch" && !startup.Enabled) return 0;
+            using(var colors=new ColorSettings(startup,mode=="")) {
+                var manager=new Manager(colors,startup);
                 int result=app.Run();
                 GC.KeepAlive(manager);
                 return result;

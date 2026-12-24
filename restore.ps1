@@ -2,6 +2,12 @@ $ErrorActionPreference='Stop'
 $folder=Join-Path $env:LOCALAPPDATA 'CodexTokenMonitor'
 $target=Join-Path $folder 'CodexTokenMonitor.exe'
 $shell=New-Object -ComObject WScript.Shell
+$startup=Join-Path ([Environment]::GetFolderPath('Startup')) 'CodexTokenMonitor.lnk'
+if ((Test-Path -LiteralPath $startup) -and $shell.CreateShortcut($startup).TargetPath -eq $target) {
+    Remove-Item -LiteralPath $startup
+}
+$asked=Join-Path $folder 'startup-asked.txt'
+if(Test-Path -LiteralPath $asked){ Remove-Item -LiteralPath $asked }
 foreach ($location in 'Desktop','Programs') {
     $root=[Environment]::GetFolderPath($location)
     $link=Join-Path $root 'Codex + Token Monitor.lnk'

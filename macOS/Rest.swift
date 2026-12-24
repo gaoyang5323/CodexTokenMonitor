@@ -60,7 +60,7 @@ final class Reminder: NSObject {
     private func updateTitle() {
         root.title = clock.minutes == 0 ? "休息提醒 · 已关闭" : "休息提醒 · \(clock.minutes) 分钟"
     }
-    func start(_ launch:Date) { clock.start(launch) }
+    func beginSession(_ launch:Date) { clock.restart(launch) }
     func remaining(_ now:Date) -> Int? { clock.remaining(now) }
     private func change(_ value:Int) {
         clock.minutes = value

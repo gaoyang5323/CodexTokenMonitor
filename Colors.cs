@@ -91,7 +91,7 @@ sealed class ColorSettings : IDisposable {
         ((System.Windows.Shapes.Path)bar.FindName("QuotaArc")).Stroke=brush;
         frame.BorderBrush=(Brush)new BrushConverter().ConvertFromString(outline);
     }
-    public ColorSettings() {
+    public ColorSettings(Integration startup,bool prompt) {
         try {
             var lines=File.ReadAllLines(file);
             if(lines.Length==2 && Valid(lines[0]) && Valid(lines[1])) { text=lines[0]; outline=lines[1]; }
@@ -112,6 +112,7 @@ sealed class ColorSettings : IDisposable {
         menu.Items.Add("边框颜色…",null,delegate { Choose(false); });
         menu.Items.Add("恢复默认颜色",null,delegate { if(theme<0) { text=Purple; outline=Blue; } else glassText=glassEdge=null; Save(); });
         menu.Items.Add(new Forms.ToolStripSeparator());
+        startup.Install(menu,prompt);
         menu.Items.Add("退出速率条",null,delegate { System.Windows.Application.Current.Shutdown(); });
         menu.RenderMode=Forms.ToolStripRenderMode.System;
         menu.Font=new Drawing.Font("Microsoft YaHei UI",10f);

@@ -1,4 +1,5 @@
 import Cocoa
+import ServiceManagement
 
 let defaults = ["text": 0xB475FF, "border": 0x0285FF]
 func rgb(_ value: Int) -> NSColor {
@@ -96,6 +97,8 @@ final class Controller: NSObject, NSApplicationDelegate {
     var latest = Sample().label
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let reminder = Reminder()
+    let startup = Integration()
+    var timer: Timer?
     let reader = LogReader()
     let queue = DispatchQueue(label:"monitor.logs", qos:.utility)
     let prefs = UserDefaults.standard
@@ -120,14 +123,33 @@ final class Controller: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         reminder.install(in:menu)
         for (title,action) in [("文字颜色…",#selector(textColor)),("边框颜色…",#selector(borderColor)),
-                               ("恢复默认颜色",#selector(reset)),("退出速率条",#selector(quit))] {
+                               ("恢复默认颜色",#selector(reset))] {
             menu.addItem(withTitle:title,action:action,keyEquivalent:"").target = self
         }
+        let attach = CommandLine.arguments.contains("--attach")
+        let login = SMAppService.mainApp.status == .enabled
+        startup.install(menu,prompt:!attach)
+        menu.addItem(withTitle:"退出速率条",action:#selector(quit),keyEquivalent:"").target = self
         status.menu = menu
-        if !CommandLine.arguments.contains("--attach"), let url = bundle {
+        if !attach && !login { launchCodex() }
+        setPolling(active:false)
+        tick()
+    }
+    func applicationDidBecomeActive(_ notification: Notification) { startup.updateStatus() }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
+        launchCodex()
+        return true
+    }
+    func launchCodex() {
+        if let url = bundle {
             NSWorkspace.shared.openApplication(at:url,configuration:NSWorkspace.OpenConfiguration(),completionHandler:nil)
         }
-        Timer.scheduledTimer(withTimeInterval:1.0/60,repeats:true) { [weak self] _ in self?.tick() }
+    }
+    func setPolling(active:Bool) {
+        let interval: TimeInterval = active ? 1.0/60 : 1
+        if timer?.timeInterval == interval { return }
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval:interval,repeats:true) { [weak self] _ in self?.tick() }
     }
     func apply() {
         status.button?.image = menuIcon(rgb(prefs.integer(forKey:"border")))
@@ -159,11 +181,17 @@ final class Controller: NSObject, NSApplicationDelegate {
         let now = Date()
         if now >= lastCheck {
             lastCheck = now.addingTimeInterval(1)
+            let previous = target?.processIdentifier
             target = NSWorkspace.shared.runningApplications.first {
                 $0.bundleIdentifier == "com.openai.codex" || $0.bundleURL?.lastPathComponent == "Codex.app"
             }
-            if let app = target { previouslyAttached = true; reminder.start(app.launchDate ?? now) }
-            else if previouslyAttached || now.timeIntervalSince(launched)>45 { quit(); return }
+            setPolling(active:target != nil)
+            if let app = target {
+                previouslyAttached = true
+                if previous != app.processIdentifier { reminder.beginSession(app.launchDate ?? now) }
+            } else if !startup.enabled && (previouslyAttached || now.timeIntervalSince(launched)>45) {
+                quit(); return
+            }
         }
         let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
         var visible = [Host]()

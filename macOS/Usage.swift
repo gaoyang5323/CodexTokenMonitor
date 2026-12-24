@@ -8,10 +8,44 @@ struct Sample {
     var output = 0
     var seconds = 0.0
     var running = false
+    var rate: Double?
+    var rateAt = Date.distantPast
+    var firstAt = Date.distantPast
+    var quotaAt = Date.distantPast
+    var quota: String?
+    var expires = Date.distantPast
+    mutating func remember(_ other: Sample) {
+        if other.rateAt > rateAt { rate = other.rate; rateAt = other.rateAt }
+        if other.firstAt > firstAt { first = other.first; firstAt = other.firstAt }
+        if other.quotaAt > quotaAt {
+            quota = other.quota; expires = other.expires; quotaAt = other.quotaAt
+        }
+    }
+    mutating func updateRate(_ date: Date) {
+        if seconds > 0 && output > 0 { rate = Double(output)/seconds; rateAt = date }
+    }
+    mutating func limits(_ limits: Object, at date: Date) {
+        guard limits["limit_id"] as? String == "codex" else { return }
+        for key in ["primary","secondary"] {
+            guard let w = limits[key] as? Object,
+                  let m = w["window_minutes"] as? Int, m > 0,
+                  let used = w["used_percent"] as? Double, (0...100).contains(used),
+                  let reset = w["resets_at"] as? Double, reset > date.timeIntervalSince1970 else { continue }
+            let period = m == 10080 ? "周" : (m % 60 == 0 ? "\(m/60)h" : "\(m)m")
+            quota = period + " 余 " + String(format:"%.1f",100-used).replacingOccurrences(of:".0",with:"") + "%"
+            quotaAt = date
+            expires = Date(timeIntervalSince1970:reset)
+            return
+        }
+    }
+    func quotaText(at date: Date) -> String {
+        guard let quota = quota else { return "额度待测" }
+        return (date >= expires ? "上次" : "") + quota
+    }
     var label: String {
-        let rate = seconds > 0 && output > 0 ? String(format: "%.1f", Double(output)/seconds) : "—"
-        let delay = first.map { String(format: "%.1fs", $0) } ?? "—"
-        return "ϟ  \(rate) t/s    │    TTFT  \(delay)"
+        let speed = rate.map { String(format:"%.1f t/s",$0) } ?? "待测"
+        let delay = first.map { String(format:"%.1fs",$0) } ?? "待测"
+        return "ϟ \(speed)  ·  TTFT \(delay)  ·  \(quotaText(at:Date()))"
     }
 }
 
@@ -68,8 +102,9 @@ final class Session {
         case "task_started":
             if id != nil && turn == id { return }
             turn = id
-            sample = Sample(start: date, first: sample.first, running: true)
+            sample.start = date; sample.running = true; sample.output = 0; sample.seconds = 0
         case "token_count":
+            if let limits = p["rate_limits"] as? Object { sample.limits(limits,at:date) }
             guard let info = p["info"] as? Object,
                   let total = (info["total_token_usage"] as? Object)?["output_tokens"] as? Int,
                   let last = (info["last_token_usage"] as? Object)?["output_tokens"] as? Int,
@@ -79,11 +114,13 @@ final class Session {
             guard sample.running else { return }
             sample.output += add
             sample.seconds = date.timeIntervalSince(sample.start)
+            sample.updateRate(date)
         case "task_complete", "turn_aborted":
             guard sample.running, id == nil || turn == nil || turn == id else { return }
             sample.running = false
             sample.seconds = (p["duration_ms"] as? Double).map { $0/1000 } ?? date.timeIntervalSince(sample.start)
-            if let ms = p["time_to_first_token_ms"] as? Double, ms >= 0 { sample.first = ms/1000 }
+            sample.updateRate(date)
+            if let ms = p["time_to_first_token_ms"] as? Double, ms >= 0 { sample.first = ms/1000; sample.firstAt = date }
         default: break
         }
     }
@@ -91,6 +128,7 @@ final class Session {
 
 final class LogReader {
     private var sessions = [URL: Session]()
+    private var best = Sample()
     private var refresh = Date.distantPast
     func latest() -> String {
         let fm = FileManager.default
@@ -111,11 +149,10 @@ final class LogReader {
             sessions = next
             refresh = Date().addingTimeInterval(5)
         }
-        var best = Sample()
         for (url,session) in sessions {
             guard let size = (try? fm.attributesOfItem(atPath: url.path)[.size]) as? Int else { continue }
             try? session.update(url, size: size)
-            if session.sample.start > best.start { best = session.sample }
+            best.remember(session.sample)
         }
         return best.label
     }

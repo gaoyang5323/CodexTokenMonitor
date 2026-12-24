@@ -3,12 +3,21 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 app="dist/CodexTokenMonitor.app"
 bin="$app/Contents/MacOS"
-mkdir -p "$bin"
+resources="$app/Contents/Resources"
+setdir=dist/Pulse.iconset
+mkdir -p "$bin" "$resources" "$setdir"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" icons/Pulse.png --out "$setdir/icon_${size}x${size}.png" >/dev/null
+    sips -z "$((size*2))" "$((size*2))" icons/Pulse.png --out "$setdir/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$setdir" -o "$resources/Pulse.icns"
+cp icons/PulseTemplate.png "$resources/"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>CodexTokenMonitor</string>
 <key>CFBundleIdentifier</key><string>io.github.gaoyang5323.CodexTokenMonitor</string>
+<key>CFBundleIconFile</key><string>Pulse.icns</string>
 <key>CFBundleName</key><string>Codex Token Monitor</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.3.0</string>

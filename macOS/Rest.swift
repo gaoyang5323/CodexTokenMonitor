@@ -113,7 +113,7 @@ final class RestBadge {
             return
         }
         let frame = parent.frame
-        let origin = NSPoint(x:frame.maxX-min(258,frame.width/2-101), y:frame.minY+8)
+        let origin = NSPoint(x:frame.maxX-min(258,frame.width/2-158), y:frame.minY+8)
         if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
         if last != left || button.contentTintColor != tint {
             last = left

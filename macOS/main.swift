@@ -14,6 +14,22 @@ func frameFor(_ rect: CGRect, top: CGFloat) -> CGRect {
     CGRect(x: rect.minX, y: top-rect.minY-40, width: rect.width, height: 40)
 }
 
+func menuIcon(_ color: NSColor) -> NSImage? {
+    guard let url = Bundle.main.url(forResource:"PulseTemplate", withExtension:"png"),
+          let image = NSImage(contentsOf:url) else { return nil }
+    let icon = NSImage(size:NSSize(width:18,height:18), flipped:false) { rect in
+        let tile = NSBezierPath(roundedRect:rect,xRadius:5,yRadius:5)
+        color.setFill()
+        tile.fill()
+        NSColor.black.withAlphaComponent(0.24).setFill()
+        tile.fill()
+        image.draw(in:rect.insetBy(dx:1,dy:1))
+        return true
+    }
+    icon.accessibilityDescription = "Codex Token Monitor"
+    return icon
+}
+
 struct Host {
     let id: Int
     let rect: CGRect
@@ -100,7 +116,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         prefs.register(defaults:defaults)
-        status.button?.image = NSImage(systemSymbolName:"speedometer",accessibilityDescription:"Codex Token Monitor")
+        status.button?.image = menuIcon(rgb(prefs.integer(forKey:"border"))) ?? NSImage(systemSymbolName:"speedometer",accessibilityDescription:"Codex Token Monitor")
         let menu = NSMenu()
         reminder.install(in:menu)
         for (title,action) in [("文字颜色…",#selector(textColor)),("边框颜色…",#selector(borderColor)),
@@ -114,6 +130,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         Timer.scheduledTimer(withTimeInterval:1.0/60,repeats:true) { [weak self] _ in self?.tick() }
     }
     func apply() {
+        status.button?.image = menuIcon(rgb(prefs.integer(forKey:"border")))
         for overlay in overlays.values { overlay.style(prefs) }
     }
     @objc func textColor() { choose("text") }
@@ -186,6 +203,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
 if CommandLine.arguments.contains("--test") {
     RestClock.test()
+    precondition(menuIcon(.blue)?.size.width == 18)
     precondition(packed(rgb(0x0285FF)) == 0x0285FF)
     precondition(frameFor(CGRect(x:-10,y:120,width:900,height:640),top:1080).origin.y == 920)
     func window(_ id:Int, _ pid:Int, _ width:Int) -> Object {
@@ -205,6 +223,9 @@ if CommandLine.arguments.contains("--test") {
     precondition(log.sample.label.contains("68.5") && log.sample.first == 1.8)
     feed(start)
     precondition(log.sample.output == 0 && log.sample.first == 1.8)
+    feed(#"{"timestamp":"2026-01-01T00:00:22Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":23,"window_minutes":300,"resets_at":1800000000}}}}"#)
+    precondition(log.sample.label.contains("68.5") && log.sample.label.contains("77%"))
+    precondition(log.sample.quotaText(at:Date(timeIntervalSince1970:1800000001)).contains("上次"))
     print("Geometry, colors and metrics passed")
     exit(0)
 }

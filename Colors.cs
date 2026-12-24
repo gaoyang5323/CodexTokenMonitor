@@ -10,6 +10,33 @@ sealed class ColorSettings : IDisposable {
     readonly string file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                      "CodexTokenMonitor","colors.txt");
     readonly Forms.NotifyIcon icon;
+    Drawing.Icon pulse;
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool DestroyIcon(IntPtr handle);
+    internal static Drawing.Icon MakeIcon(Glass g) {
+        using(var canvas=new Drawing.Bitmap(128,128))
+        using(var ctx=Drawing.Graphics.FromImage(canvas))
+        using(var tile=new Drawing.Drawing2D.GraphicsPath())
+        using(var fill=new Drawing.Drawing2D.LinearGradientBrush(new Drawing.Point(0,0),new Drawing.Point(128,128),
+            Drawing.Color.FromArgb(g.Left.R,g.Left.G,g.Left.B),Drawing.Color.FromArgb(g.Right.R,g.Right.G,g.Right.B)))
+        using(var tint=new Drawing.SolidBrush(Drawing.Color.FromArgb(145,g.Mid.R,g.Mid.G,g.Mid.B)))
+        using(var pen=new Drawing.Pen(Drawing.Color.White,14)) {
+            ctx.SmoothingMode=Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            tile.AddArc(2,2,64,64,180,90); tile.AddArc(62,2,64,64,270,90);
+            tile.AddArc(62,62,64,64,0,90); tile.AddArc(2,62,64,64,90,90); tile.CloseFigure();
+            ctx.FillPath(fill,tile); ctx.FillPath(tint,tile);
+            using(var shade=new Drawing.SolidBrush(Drawing.Color.FromArgb(55,0,0,36))) ctx.FillPath(shade,tile);
+            pen.StartCap=pen.EndCap=Drawing.Drawing2D.LineCap.Round;
+            pen.LineJoin=Drawing.Drawing2D.LineJoin.Round;
+            ctx.DrawLines(pen,new[]{new Drawing.Point(19,69),new Drawing.Point(39,69),new Drawing.Point(55,30),
+                new Drawing.Point(74,98),new Drawing.Point(88,59),new Drawing.Point(109,59)});
+            using(var small=new Drawing.Bitmap(canvas,Forms.SystemInformation.SmallIconSize)) {
+                var handle=small.GetHicon();
+                try { return (Drawing.Icon)Drawing.Icon.FromHandle(handle).Clone(); }
+                finally { DestroyIcon(handle); }
+            }
+        }
+    }
     readonly Forms.ContextMenuStrip menu=new Forms.ContextMenuStrip();
     public readonly RestClock Clock=RestClock.Load();
     public event Action Changed;
@@ -96,7 +123,8 @@ sealed class ColorSettings : IDisposable {
                 foreach(Forms.ToolStripItem child in item.DropDownItems) child.Padding=new Forms.Padding(2,4,2,4);
             }
         }
-        icon=new Forms.NotifyIcon { Text="Codex Token Monitor", Icon=Drawing.SystemIcons.Information,
+        pulse=MakeIcon(Current??Glass.Custom(outline));
+        icon=new Forms.NotifyIcon { Text="Codex Token Monitor", Icon=pulse,
             ContextMenuStrip=menu, Visible=true };
     }
     void Choose(bool foreground) {
@@ -110,6 +138,9 @@ sealed class ColorSettings : IDisposable {
         }
     }
     void Save() {
+        var old=pulse;
+        icon.Icon=pulse=MakeIcon(Current??Glass.Custom(outline));
+        old.Dispose();
         if(Changed!=null) Changed();
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(file));
@@ -117,5 +148,5 @@ sealed class ColorSettings : IDisposable {
             File.WriteAllLines(ThemeFile,new[]{theme.ToString(),custom,glassText??"-",glassEdge??"-"});
         } catch(Exception) { Forms.MessageBox.Show("已应用颜色，但无法保存到当前用户目录。"); }
     }
-    public void Dispose() { icon.Visible=false; icon.Dispose(); menu.Dispose(); }
+    public void Dispose() { icon.Visible=false; icon.Dispose(); pulse.Dispose(); menu.Dispose(); }
 }

@@ -343,6 +343,8 @@ class Monitor : Window {
             try {
                 Glass.Preview(Pill);
                 UsageTests.Run(); RestClock.Test();
+                foreach(var theme in Glass.Themes) using(var tray=ColorSettings.MakeIcon(theme))
+                    if(tray.Handle==IntPtr.Zero) throw new Exception("Invalid tray icon");
                 var data=mode=="--ci" ? new Usage{Seconds=20,Output=1370,First=1.8} : new Sessions().Latest();
                 if(data.Updated==DateTime.MinValue && mode=="--test") throw new Exception("No session");
                 var sample=Pill();

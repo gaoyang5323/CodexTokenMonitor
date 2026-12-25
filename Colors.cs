@@ -38,8 +38,9 @@ sealed class ColorSettings : IDisposable {
         }
     }
     readonly Forms.ContextMenuStrip menu=new Forms.ContextMenuStrip();
+    public readonly Toolbar Content;
     public readonly RestClock Clock=RestClock.Load();
-    public event Action Changed;
+    public event Action Changed, LayoutChanged;
     int theme=0;
     string custom="#7667FF",glassText,glassEdge;
     string ThemeFile { get { return Path.Combine(Path.GetDirectoryName(file),"glass-theme.txt"); } }
@@ -84,7 +85,7 @@ sealed class ColorSettings : IDisposable {
     }
     public static void Apply(Border bar,Border frame,string text,string outline) {
         var brush=(Brush)new BrushConverter().ConvertFromString(text);
-        foreach(string name in new[]{"Rate","Delay","Unit","Caption","Quota"})
+        foreach(string name in new[]{"Rate","Delay","Unit","Caption","Quota","Motto"})
             ((TextBlock)bar.FindName(name)).Foreground=brush;
         ((System.Windows.Shapes.Path)bar.FindName("Bolt")).Fill=brush;
         ((System.Windows.Shapes.Ellipse)bar.FindName("QuotaTrack")).Stroke=brush;
@@ -105,6 +106,10 @@ sealed class ColorSettings : IDisposable {
                 glassEdge=Valid(lines[3])?lines[3]:null;
             }
         } catch(IOException) {} catch(UnauthorizedAccessException) {}
+        Content=Toolbar.Load(Path.Combine(Path.GetDirectoryName(file),"toolbar.txt"));
+        menu.Items.Add("顶栏内容…",null,delegate {
+            Content.Edit(delegate { if(LayoutChanged!=null) LayoutChanged(); });
+        });
         AddThemes();
         Clock.AddMenu(menu);
         menu.Items.Add(new Forms.ToolStripSeparator());

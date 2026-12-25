@@ -57,6 +57,7 @@ final class Overlay {
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless,.nonactivatingPanel],
                         backing: .buffered, defer: false)
     let label = NSTextField(labelWithString: Sample().label)
+    let quote = NSTextField(labelWithString:"")
     var active = false
     init() {
         panel.backgroundColor = .clear
@@ -70,13 +71,26 @@ final class Overlay {
         let view = panel.contentView!
         view.wantsLayer = true
         label.font = NSFont.monospacedDigitSystemFont(ofSize:13,weight:.semibold)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(label)
-        NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo:view.centerXAnchor),
-                                     label.centerYAnchor.constraint(equalTo:view.centerYAnchor)])
+        quote.font = NSFont.systemFont(ofSize:13,weight:.medium)
+        for field in [label,quote] {
+            field.lineBreakMode = .byTruncatingTail
+            field.usesSingleLineMode = true
+            view.addSubview(field)
+        }
+    }
+    func display(_ sample:Sample,_ settings:ToolbarSettings) {
+        label.stringValue = sample.metrics(settings)
+        quote.stringValue = settings.shown[4] ? settings.motto : ""
+        let frames = settings.layout(width:panel.frame.width,
+            metrics:label.stringValue.isEmpty ? 0 : ceil(label.intrinsicContentSize.width),
+            quote:quote.stringValue.isEmpty ? 0 : ceil(quote.intrinsicContentSize.width))
+        label.frame = frames.0
+        quote.frame = frames.1
+        quote.isHidden = frames.1.width == 0
     }
     func style(_ prefs: UserDefaults) {
         label.textColor = rgb(prefs.integer(forKey:"text"))
+        quote.textColor = label.textColor
         let color = rgb(prefs.integer(forKey:"border")).withAlphaComponent(active ? 1 : 0.55)
         panel.contentView?.layer?.borderColor = color.cgColor
     }
@@ -94,7 +108,8 @@ final class Overlay {
 
 final class Controller: NSObject, NSApplicationDelegate {
     var overlays = [Int:Overlay]()
-    var latest = Sample().label
+    var latest = Sample()
+    var toolbar = ToolbarSettings.load()
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let reminder = Reminder()
     let startup = Integration()
@@ -121,6 +136,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         prefs.register(defaults:defaults)
         status.button?.image = menuIcon(rgb(prefs.integer(forKey:"border"))) ?? NSImage(systemSymbolName:"speedometer",accessibilityDescription:"Codex Token Monitor")
         let menu = NSMenu()
+        menu.addItem(withTitle:"顶栏内容…",action:#selector(editToolbar),keyEquivalent:"").target = self
         reminder.install(in:menu)
         for (title,action) in [("文字颜色…",#selector(textColor)),("边框颜色…",#selector(borderColor)),
                                ("恢复默认颜色",#selector(reset))] {
@@ -154,6 +170,12 @@ final class Controller: NSObject, NSApplicationDelegate {
     func apply() {
         status.button?.image = menuIcon(rgb(prefs.integer(forKey:"border")))
         for overlay in overlays.values { overlay.style(prefs) }
+    }
+    @objc func editToolbar() {
+        ToolbarEditor().edit(toolbar) { settings in
+            self.toolbar = settings
+            for overlay in self.overlays.values { overlay.display(self.latest,settings) }
+        }
     }
     @objc func textColor() { choose("text") }
     @objc func borderColor() { choose("border") }
@@ -206,12 +228,11 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         for host in visible {
             let overlay = overlays[host.id] ?? Overlay()
-            if overlays[host.id] == nil {
-                overlays[host.id] = overlay
-                overlay.label.stringValue = latest
-            }
+            let resize = overlay.panel.frame.width != host.rect.width
+            if overlays[host.id] == nil { overlays[host.id] = overlay }
             overlay.sync(host,top:screenTop,selected:target?.isActive == true && host.id == visible.first?.id,prefs:prefs)
-            overlay.badge.sync(overlay.panel,reminder:reminder,now:now,tint:overlay.label.textColor ?? .labelColor)
+            if resize { overlay.display(latest,toolbar) }
+            overlay.badge.sync(overlay.panel,reminder:reminder,now:now,tint:overlay.label.textColor ?? .labelColor,countdown:toolbar.shown[3])
         }
         if visible.isEmpty { return }
         if !busy && now >= nextRead {
@@ -221,7 +242,7 @@ final class Controller: NSObject, NSApplicationDelegate {
                 let value = self.reader.latest()
                 DispatchQueue.main.async {
                     self.latest = value
-                    for overlay in self.overlays.values { overlay.label.stringValue = value }
+                    for overlay in self.overlays.values { overlay.display(value,self.toolbar) }
                     self.busy = false
                 }
             }
@@ -231,6 +252,14 @@ final class Controller: NSObject, NSApplicationDelegate {
 
 if CommandLine.arguments.contains("--test") {
     RestClock.test()
+    var toolbar = ToolbarSettings()
+    toolbar.shown = [false,true,false,false,true]
+    precondition(Sample().metrics(toolbar) == "TTFT 待测")
+    toolbar.follow = false
+    toolbar.quotePosition = 0
+    let wide = toolbar.layout(width:1440,metrics:250,quote:400)
+    precondition(wide.1.maxX < wide.0.minX && wide.0.midX == 720)
+    precondition(toolbar.layout(width:640,metrics:250,quote:400).1.width == 0)
     precondition(menuIcon(.blue)?.size.width == 18)
     precondition(packed(rgb(0x0285FF)) == 0x0285FF)
     precondition(frameFor(CGRect(x:-10,y:120,width:900,height:640),top:1080).origin.y == 920)

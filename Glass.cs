@@ -53,12 +53,13 @@ sealed class Glass {
             brush.GradientStops.Add(new GradientStop(Alpha(from,(byte)Math.Round(from.A+(to.A-from.A)*weight)),start+(end-start)*t));
         }
     }
-    static void LayoutTint(Border surface,Border bar) {
+    internal static void LayoutTint(Border surface,Border bar) {
         var wash=surface.Tag as Brush;
         if(wash==null || surface.ActualWidth<=0) return;
         double width=surface.ActualWidth;
         double center=width/2+((TranslateTransform)bar.RenderTransform).X;
-        double left=Math.Max(0,(center-138)/width),right=Math.Min(1,(center+138)/width);
+        double half=bar.Width/2+1;
+        double left=Math.Max(0,(center-half)/width),right=Math.Min(1,(center+half)/width);
         double start=Math.Max(0,Math.Min(196/width,left-52/width));
         var mask=new LinearGradientBrush { StartPoint=new Point(0,0),EndPoint=new Point(1,0) };
         Ramp(mask,Alpha(Colors.Black,0),Colors.Black,start,left);
@@ -93,10 +94,6 @@ sealed class Glass {
         var ink=((SolidColorBrush)((TextBlock)bar.FindName("Rate")).Foreground).Color;
         bool darkText=Luminance(ink)<.179;
         layer.Children.Add(new GeometryDrawing(ContrastWash(ink),null,rect));
-        bar.Effect=new System.Windows.Media.Effects.DropShadowEffect {
-            Color=darkText?Colors.White:Colors.Black, BlurRadius=2, Direction=270,
-            ShadowDepth=0.7, Opacity=.55
-        };
         var surface=Surface(frame);
         surface.Tag=((GeometryDrawing)layer.Children[3]).Brush;
         surface.Background=new DrawingBrush(layer);

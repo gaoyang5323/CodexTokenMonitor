@@ -64,3 +64,43 @@ static class UsageTests {
         } finally { File.Delete(path); }
     }
 }
+
+static class ToolbarTests {
+    public static void Run(System.Windows.Controls.Border bar) {
+        string file=Path.GetTempFileName();
+        try {
+            var config=Toolbar.Load(file);
+            config.Layout(bar,1200);
+            if(bar.Width!=274 || !config.Countdown) throw new Exception("Default toolbar");
+            config.Motto="专注当下"+new string('字',80);
+            config.Follow=false; config.Position=80; config.MottoPosition=20;
+            config.Selected=Toolbar.Items.Delay|Toolbar.Items.Motto;
+            config.Save();
+            var saved=Toolbar.Load(file);
+            if(saved.Motto!=config.Motto || saved.Selected!=config.Selected || saved.Countdown ||
+                saved.Follow || saved.Position!=80 || saved.MottoPosition!=20) throw new Exception("Toolbar preferences");
+            var grid=(System.Windows.Controls.Grid)bar.FindName("Metrics");
+            var motto=(System.Windows.Controls.TextBlock)bar.FindName("Motto");
+            foreach(double scale in new[]{1.0,1.25,1.5,2.0})
+            foreach(int width in new[]{640,800,1440})
+            foreach(bool follow in new[]{true,false})
+            foreach(int position in new[]{0,50,100})
+            foreach(int offset in new[]{0,50,100})
+            for(int i=0;i<32;i++) {
+                config.Selected=(Toolbar.Items)i;
+                config.Follow=follow; config.Position=position; config.MottoPosition=offset;
+                config.Layout(bar,width,scale);
+                double offsetPixels=((System.Windows.Media.TranslateTransform)bar.RenderTransform).X*scale;
+                if(Math.Abs(offsetPixels-Math.Round(offsetPixels))>0.0001) throw new Exception("Fractional pixel offset");
+                bar.Measure(new System.Windows.Size(width,40));
+                bar.Arrange(new System.Windows.Rect(0,0,bar.Width,28));
+                double mid=width/2.0+((System.Windows.Media.TranslateTransform)bar.RenderTransform).X;
+                if(mid-bar.Width/2<107 || mid+bar.Width/2>width-254) throw new Exception("Unsafe position");
+                if((grid.Width>0)!=((i&7)!=0) || (motto.Width>0)!=((i&16)!=0 && (width>=800 || (i&7)!=7)))
+                    throw new Exception("Content selection "+i+" at "+width);
+                if(grid.Width>0 && motto.Width>0 && grid.Margin.Left+grid.Width>motto.Margin.Left &&
+                   motto.Margin.Left+motto.Width>grid.Margin.Left) throw new Exception("Toolbar collision");
+            }
+        } finally { File.Delete(file); }
+    }
+}

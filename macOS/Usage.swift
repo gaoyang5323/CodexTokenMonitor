@@ -42,10 +42,15 @@ struct Sample {
         guard let quota = quota else { return "额度待测" }
         return (date >= expires ? "上次" : "") + quota
     }
-    var label: String {
+    var label: String { metrics(ToolbarSettings()) }
+    func metrics(_ settings:ToolbarSettings) -> String {
         let speed = rate.map { String(format:"%.1f t/s",$0) } ?? "待测"
         let delay = first.map { String(format:"%.1fs",$0) } ?? "待测"
-        return "ϟ \(speed)  ·  TTFT \(delay)  ·  \(quotaText(at:Date()))"
+        var items = [String]()
+        if settings.shown[0] { items.append("ϟ \(speed)") }
+        if settings.shown[1] { items.append("TTFT \(delay)") }
+        if settings.shown[2] { items.append(quotaText(at:Date())) }
+        return items.joined(separator:"  ·  ")
     }
 }
 
@@ -130,7 +135,7 @@ final class LogReader {
     private var sessions = [URL: Session]()
     private var best = Sample()
     private var refresh = Date.distantPast
-    func latest() -> String {
+    func latest() -> Sample {
         let fm = FileManager.default
         if Date() >= refresh {
             let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
@@ -154,6 +159,6 @@ final class LogReader {
             try? session.update(url, size: size)
             best.remember(session.sample)
         }
-        return best.label
+        return best
     }
 }

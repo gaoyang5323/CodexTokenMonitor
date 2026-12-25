@@ -107,13 +107,13 @@ final class RestBadge {
         button.action = #selector(Reminder.restart)
         panel.contentView = button
     }
-    func sync(_ parent:NSPanel, reminder:Reminder, now:Date, tint:NSColor) {
-        guard let left = reminder.remaining(now) else {
+    func sync(_ parent:NSPanel, reminder:Reminder, now:Date, tint:NSColor, countdown:Bool) {
+        guard let left = reminder.remaining(now), countdown || left == 0 else {
             if panel.isVisible { hide() }
             return
         }
         let frame = parent.frame
-        let origin = NSPoint(x:frame.maxX-min(258,frame.width/2-158), y:frame.minY+8)
+        let origin = NSPoint(x:frame.maxX-254, y:frame.minY+8)
         if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
         if last != left || button.contentTintColor != tint {
             last = left

@@ -137,6 +137,9 @@ class Monitor : Window {
             colors=settings;
 
             colors.Changed+=RefreshColors;
+            colors.LayoutChanged+=delegate {
+                foreach(var v in views.Values) v.lastWidth=0;
+            };
             tick.Interval=TimeSpan.FromMilliseconds(100);
             tick.Tick+=Tick; tick.Start();
         }
@@ -155,7 +158,7 @@ class Monitor : Window {
                 foreach(var host in hosts) {
                     if(views.ContainsKey(host)) continue;
                     if(!attached) colors.Clock.Reset(Opened(host));
-                    var v=new Monitor(colors.Clock);
+                    var v=new Monitor(colors.Clock,colors.Content);
                     views.Add(host,v);
                     v.Track(host);
                     colors.Style(v.bar,v.frame,v.badge);
@@ -199,7 +202,9 @@ class Monitor : Window {
             IsWindowVisible(w) && !IsIconic(w)) Align(w);
     }
     readonly RestBadge badge;
-    Monitor(RestClock clock=null) {
+    readonly Toolbar toolbar;
+    Monitor(RestClock clock=null,Toolbar content=null) {
+        toolbar=content ?? new Toolbar();
         if(clock!=null) badge=new RestBadge(clock);
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
         ShowActivated=false; ShowInTaskbar=false; AllowsTransparency=true;
@@ -226,7 +231,7 @@ class Monitor : Window {
             brush.Opacity=alpha;
             frame.BorderBrush=brush;
         }
-        if(badge!=null) badge.Update(DateTime.UtcNow,((TextBlock)bar.FindName("Rate")).Foreground);
+        if(badge!=null) badge.Update(DateTime.UtcNow,((TextBlock)bar.FindName("Rate")).Foreground,toolbar.Countdown);
         Align(host);
         if(!IsVisible) return;
         // Stay immediately above this host, below any windows covering it.
@@ -249,8 +254,8 @@ class Monitor : Window {
         if(resize || x!=lastX || y!=lastY) {
             if(resize) {
                 frame.BorderThickness=new Thickness(1.0/scale);
-                // Keep the meter centered unless a narrow window requires space for the reminder.
-                ((TranslateTransform)bar.RenderTransform).X=Math.Min(0,width/scale/2-RestBadge.RightInset-80-bar.Width/2-4);
+                toolbar.Layout(bar,width/scale,scale);
+                Glass.LayoutTint(Glass.Surface(frame),bar);
             }
             if(!IsVisible) { Left=x/scale; Top=y/scale; Show(); }
             // During translation, leave size, activation and Z order alone.
@@ -344,6 +349,7 @@ class Monitor : Window {
         }
         if(mode=="--test" || mode=="--ci") {
             try {
+                ToolbarTests.Run(Pill());
                 Glass.Preview(Pill);
                 Integration.Test(); UsageTests.Run(); RestClock.Test();
                 foreach(var theme in Glass.Themes) using(var tray=ColorSettings.MakeIcon(theme))

@@ -123,8 +123,9 @@ sealed class RestBadge : Window {
             chip.Background=due?Brushes.DarkOrange:Brushes.Transparent;
         }
     }
-    public void Update(DateTime now, Brush tint) {
+    public void Update(DateTime now, Brush tint, bool countdown=true) {
         int left=clock.Left(now);
+        if(!countdown && left>0) left=-1;
         if(left<0) { if(IsVisible) Hide(); remaining=left; return; }
         if(remaining!=left) {
             remaining=left; due=left==0;

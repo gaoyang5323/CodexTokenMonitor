@@ -112,6 +112,19 @@ sealed class ColorSettings : IDisposable {
         menu.Items.Add("顶栏内容…",null,delegate {
             Content.Edit(delegate { if(LayoutChanged!=null) LayoutChanged(); });
         });
+        var sources=new Forms.ToolStripMenuItem("重置预告来源");
+        sources.DropDownItems.Add("X · @thsottiaux",null,delegate { System.Diagnostics.Process.Start("https://x.com/thsottiaux"); });
+        sources.DropDownItems.Add("Codex Resets · 帖子索引",null,delegate { System.Diagnostics.Process.Start("https://codex-resets.com/"); });
+        sources.DropDownItems.Add("Resets.Page",null,delegate { System.Diagnostics.Process.Start("https://resets.page/"); });
+        sources.DropDownItems.Add("GPT Resets",null,delegate { System.Diagnostics.Process.Start("https://gpt-resets.com/"); });
+        sources.DropDownItems.Add("TiboSay",null,delegate { System.Diagnostics.Process.Start("https://tibosay.com/"); });
+        foreach(string account in OfficialSources.Accounts) {
+            string profile="https://x.com/"+account;
+            sources.DropDownItems.Add("X · @"+account,null,delegate { System.Diagnostics.Process.Start(profile); });
+        }
+        sources.DropDownItems.Add("OpenAI 服务状态",null,delegate { System.Diagnostics.Process.Start("https://status.openai.com/"); });
+        sources.DropDownItems.Add("Codex 更新日志",null,delegate { System.Diagnostics.Process.Start("https://learn.chatgpt.com/docs/changelog"); });
+        menu.Items.Add(sources);
         AddThemes();
         Clock.AddMenu(menu);
         menu.Items.Add(new Forms.ToolStripSeparator());

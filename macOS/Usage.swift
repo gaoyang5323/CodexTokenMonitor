@@ -14,11 +14,16 @@ struct Sample {
     var quotaAt = Date.distantPast
     var quota: String?
     var expires = Date.distantPast
+    var recovered = Date.distantPast
+    var windowMinutes = 0
+    var usedPercent = 0.0
+    var plan: String?
     var notice: ResetFeed?
     mutating func remember(_ other: Sample) {
         if other.rateAt > rateAt { rate = other.rate; rateAt = other.rateAt }
         if other.firstAt > firstAt { first = other.first; firstAt = other.firstAt }
         if other.quotaAt > quotaAt {
+            recovered = other.recovered; windowMinutes = other.windowMinutes; usedPercent = other.usedPercent; plan = other.plan
             quota = other.quota; expires = other.expires; quotaAt = other.quotaAt
         }
     }
@@ -32,6 +37,14 @@ struct Sample {
                   let m = w["window_minutes"] as? Int, m > 0,
                   let used = w["used_percent"] as? Double, (0...100).contains(used),
                   let reset = w["resets_at"] as? Double, reset > date.timeIntervalSince1970 else { continue }
+            guard date >= quotaAt else { return }
+            let currentPlan = limits["plan_type"] as? String
+            if m != windowMinutes || currentPlan != plan || expires <= date { recovered = .distantPast }
+            else if date > quotaAt && date.timeIntervalSince(quotaAt) <= 3600 && expires.timeIntervalSince(date) > 300 &&
+                    used <= 10 && usedPercent-used >= 30 { recovered = date }
+            usedPercent = used
+            windowMinutes = m
+            plan = currentPlan
             let period = m == 10080 ? "周" : (m % 60 == 0 ? "\(m/60)h" : "\(m)m")
             quota = period + " 余 " + String(format:"%.1f",100-used).replacingOccurrences(of:".0",with:"") + "%"
             quotaAt = date
@@ -56,7 +69,9 @@ struct Sample {
         let now = Date()
         var amount = show[2] ? quotaText(at:now) : ""
         if show[5] {
-            amount += (show[2] ? " · " : "个人 ") + (expires > now ? ResetFeed.local(expires,now) : "待更新")
+            amount += show[2] ? " · " : "个人 "
+            if expires > now && now >= recovered && now.timeIntervalSince(recovered) < 600 { amount += "疑似恢复 · " }
+            amount += (expires > now ? ResetFeed.local(expires,now) : "待更新")
         }
         if !amount.isEmpty { items.append(amount) }
         if show[6], let time = notice?.label(now), time != "暂无" { items.append("官方 " + time) }

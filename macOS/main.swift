@@ -136,6 +136,11 @@ final class Controller: NSObject, NSApplicationDelegate {
     var nextRead = Date.distantPast
     var nextNotice = Date.distantPast
     var notice: ResetFeed?
+    var xNotice: ResetFeed.Notice?
+    var additional = [String:ResetFeed.Notice]()
+    var nextChanges = Date.distantPast
+    var nextAccount: Date?
+    var accountIndex = 0
     var busy = false
     var target: NSRunningApplication?
     var lastCheck = Date.distantPast
@@ -154,6 +159,20 @@ final class Controller: NSObject, NSApplicationDelegate {
         status.button?.image = menuIcon(rgb(prefs.integer(forKey:"border"))) ?? NSImage(systemSymbolName:"speedometer",accessibilityDescription:"Codex Token Monitor")
         let menu = NSMenu()
         menu.addItem(withTitle:"顶栏内容…",action:#selector(editToolbar),keyEquivalent:"").target = self
+        let sources = NSMenu()
+        menu.addItem(withTitle:"重置预告来源",action:nil,keyEquivalent:"").submenu = sources
+        for (name,url) in [("X · @thsottiaux",XMonitor.profile),("Codex Resets · 帖子索引","https://codex-resets.com/"),("GPT Resets","https://gpt-resets.com/"),("TiboSay","https://tibosay.com/"),("Resets.Page","https://resets.page/")] {
+            let item = sources.addItem(withTitle:name,action:#selector(openSource(_:)),keyEquivalent:"")
+            item.target = self
+            item.representedObject = URL(string:url)
+        }
+        let extra = OfficialSources.accounts.map { ("X · @"+$0,"https://x.com/"+$0) } +
+            [("OpenAI 服务状态","https://status.openai.com/"),("Codex 更新日志","https://learn.chatgpt.com/docs/changelog")]
+        for (name,url) in extra {
+            let item = sources.addItem(withTitle:name,action:#selector(openSource(_:)),keyEquivalent:"")
+            item.target = self
+            item.representedObject = URL(string:url)
+        }
         reminder.install(in:menu)
         for (title,action) in [("文字颜色…",#selector(textColor)),("边框颜色…",#selector(borderColor)),
                                ("恢复默认颜色",#selector(reset))] {
@@ -187,6 +206,9 @@ final class Controller: NSObject, NSApplicationDelegate {
     func apply() {
         status.button?.image = menuIcon(rgb(prefs.integer(forKey:"border")))
         for overlay in overlays.values { overlay.style(prefs) }
+    }
+    @objc func openSource(_ item:NSMenuItem) {
+        if let url = item.representedObject as? URL { NSWorkspace.shared.open(url) }
     }
     @objc func editToolbar() {
         ToolbarEditor().edit(toolbar) { settings in
@@ -252,8 +274,23 @@ final class Controller: NSObject, NSApplicationDelegate {
             overlay.badge.sync(overlay.panel,reminder:reminder,now:now,tint:overlay.label.textColor ?? .labelColor,countdown:toolbar.shown[3])
         }
         if visible.isEmpty { return }
+        if toolbar.shown[6] {
+            if now >= nextChanges {
+                nextChanges = now.addingTimeInterval(21600)
+                Task { @MainActor in self.additional["changes"] = await OfficialSources.fetch(OfficialSources.changes) }
+            }
+            if nextAccount == nil { nextAccount = now.addingTimeInterval(180) }
+            if let due = nextAccount, now >= due {
+                let name = OfficialSources.accounts[accountIndex]
+                accountIndex = (accountIndex+1)%OfficialSources.accounts.count
+                nextAccount = now.addingTimeInterval(300)
+                Task { @MainActor in self.additional[name] = await XMonitor.fetch(account:name) }
+            }
+        }
         if toolbar.shown[6] && now >= nextNotice {
+            Task { @MainActor in self.additional["status"] = await OfficialSources.fetch(OfficialSources.status) }
             nextNotice = now.addingTimeInterval(900)
+            Task { @MainActor in self.xNotice = await XMonitor.fetch() }
             ResetFeed.fetch { feed in DispatchQueue.main.async { self.notice = feed } }
         }
         if !busy && now >= nextRead {
@@ -263,7 +300,10 @@ final class Controller: NSObject, NSApplicationDelegate {
                 let value = self.reader.latest()
                 DispatchQueue.main.async {
                     self.latest = value
-                    self.latest.notice = self.notice
+                    var events = self.notice?.announcements ?? []
+                    if let x = self.xNotice { events.append(x) }
+                    events.append(contentsOf:self.additional.values)
+                    self.latest.notice = ResetFeed(demoMode:false,dataSource:"combined",announcements:events)
                     for overlay in self.overlays.values { overlay.display(self.latest,self.toolbar) }
                     self.busy = false
                 }
@@ -274,6 +314,12 @@ final class Controller: NSObject, NSApplicationDelegate {
 
 if CommandLine.arguments.contains("--test") {
     RestClock.test()
+    precondition(OfficialSources.relevant("Codex usage limits reset tomorrow by 4pm PT"))
+    precondition(!OfficialSources.relevant("API error rates have recovered"))
+    let posted = XMonitor.published(2136995950824673692)
+    let announcement = XMonitor.parse("Codex reset tomorrow by 4pm PST",posted:posted,now:posted)
+    precondition(announcement?.scheduledFor == "2026-12-28T00:00:00Z" && announcement?.scheduleType == "deadline")
+    precondition(XMonitor.parse("No reset tomorrow at 4pm PT",posted:posted,now:posted) == nil)
     var toolbar = ToolbarSettings()
     toolbar.shown = [false,true,false,false,true,false,false]
     precondition(Sample().metrics(toolbar) == "TTFT 待测")

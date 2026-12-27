@@ -1,8 +1,8 @@
 import Foundation
 
 struct ResetFeed: Decodable {
-    struct Notice: Decodable {
-        let providerId, product, status, scheduledFor, scheduleType: String?
+    struct Notice: Decodable, Equatable {
+        let providerId, product, status, scheduledFor, scheduleType, announcedAt: String?
     }
     let demoMode: Bool
     let dataSource: String
@@ -20,17 +20,26 @@ struct ResetFeed: Decodable {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
         var earliest: Date?
-        var deadline = false
+        var selected = Date.distantPast
+        var kind: String?
         for item in announcements {
-            guard item.providerId == "chatgpt", item.product == "Codex", item.status == "scheduled",
-                  let stamp = item.scheduledFor,
-                  let date = iso.date(from:stamp) ?? fractional.date(from:stamp),
-                  date > now, date < (earliest ?? .distantFuture) else { continue }
+            let stamp = item.announcedAt ?? ""
+            let published = fractional.date(from:stamp) ?? iso.date(from:stamp) ?? .distantPast
+            guard item.providerId == "chatgpt", item.product == "Codex", published <= now, published >= selected else { continue }
+            if item.status == "withdrawn" {
+                selected = published
+                earliest = nil
+                continue
+            }
+            guard item.status == "scheduled", let target = item.scheduledFor,
+                  let date = iso.date(from:target) ?? fractional.date(from:target),
+                  date > now, published > selected || date < (earliest ?? .distantFuture) else { continue }
+            selected = published
             earliest = date
-            deadline = item.scheduleType == "deadline"
+            kind = item.scheduleType
         }
         guard let date = earliest else { return "暂无" }
-        return Self.local(date,now) + (deadline ? "前" : "")
+        return (kind == "approximate" ? "约" : "") + Self.local(date,now) + (kind == "deadline" ? "前" : "")
     }
     static func fetch(_ done:@escaping (ResetFeed?) -> Void) {
         var request = URLRequest(url:URL(string:"https://api.resets.page/api/monitor/snapshot")!,timeoutInterval:10)

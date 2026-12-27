@@ -16,6 +16,16 @@ static class UsageTests {
             var limit=count.Replace("\"info\":","\"rate_limits\":{\"limit_id\":\"codex\",\"primary\":{\"window_minutes\":10080,\"used_percent\":47.0,\"resets_at\":4102444800}},\"info\":");
             q.Feed(limit.Replace("4102444800","1"));
             if(q.RemainingPercent.HasValue) throw new Exception("Expired quota");
+            var recovery=new Usage();
+            recovery.Feed(meta); recovery.Feed(limit);
+            string refreshed=limit.Replace("10:00:15","10:05:15").Replace("47.0","4.0");
+            recovery.Feed(refreshed);
+            var when=new DateTime(2026,1,1,10,5,15,DateTimeKind.Utc);
+            if(!recovery.HasRecovery(when) || recovery.HasRecovery(when.AddMinutes(10)) ||
+                !new Usage().Snapshot(recovery).HasRecovery(when)) throw new Exception("Early quota recovery");
+            var changedWindow=new Usage();
+            changedWindow.Feed(meta); changedWindow.Feed(limit); changedWindow.Feed(refreshed.Replace("10080","300"));
+            if(changedWindow.HasRecovery(when)) throw new Exception("Different quota windows");
             q.Feed(limit);
             if(q.Quota!="周额度剩余 53%" || q.Output!=1370) throw new Exception("Quota-only update");
             q.Feed(limit.Replace("47.0","100.0"));
@@ -77,6 +87,49 @@ static class ToolbarTests {
             if(notice.Time!=now.AddHours(1) || !notice.Label(now).EndsWith("前") ||
                 notice.Label(now.AddHours(1))!="暂无" || ResetNotice.Parse(json.Replace("false","true"),now)!=null ||
                 ResetNotice.Parse(json.Replace("Codex","Claude"),now).Time!=DateTime.MinValue) throw new Exception("Reset notice");
+            var published=XMonitor.Published(2136995950824673692L);
+            var post=XMonitor.Parse("Plus reset. Tomorrow another one by 4pm PST.",published,published);
+            if(post==null || !post.Deadline || post.Time!=new DateTime(2026,12,28,0,0,0,DateTimeKind.Utc))
+                throw new Exception("Pacific date rollover");
+            var summer=new DateTime(2026,7,1,12,0,0,DateTimeKind.Utc);
+            var at=XMonitor.Parse("Codex reset today at 4:30pm PT",summer,summer);
+            if(at==null || at.Deadline || at.Time!=summer.AddMinutes(690) ||
+                XMonitor.Parse("No reset tomorrow by 4pm PST",published,published)!=null ||
+                XMonitor.Parse("Reset today at 4pm PT",summer,summer.AddDays(1))!=null ||
+                XMonitor.Parse("Reset tomorrow",summer,summer)!=null ||
+                ResetNotice.Resolve(null,post,published)!=post ||
+                ResetNotice.Resolve(post,post,post.Time)!=null ||
+                ResetNotice.Resolve(notice,post,published)!=post) throw new Exception("X filter or merge");
+            string timeline=@"<script id=""__NEXT_DATA__"">{""props"":{""pageProps"":{""timeline"":{""entries"":[{""content"":{""tweet"":{""id_str"":""2136995950824673692"",""user"":{""screen_name"":""thsottiaux""},""full_text"":""Codex reset""}}}]}}}}</script>";
+            if(System.Linq.Enumerable.Count(XMonitor.Candidates(timeline,null,published))!=1 ||
+                System.Linq.Enumerable.Any(XMonitor.Candidates(timeline,null,published.AddDays(4)))) throw new Exception("X timeline");
+            string original="Codex reset tomorrow by 4pm PST";
+            string index=@"{""data"":{""scheduled_reset"":{""tweet_id"":""2136995950824673692"",""author"":""thsottiaux"",""tweet_url"":""https://x.com/thsottiaux/status/2136995950824673692"",""text"":""Codex reset tomorrow by 4pm PST""}}}";
+            var copies=XMonitor.Copies(index,index.Replace("thsottiaux","other"),index.Replace("scheduled_reset","latest_reset"));
+            var reports=copies[2136995950824673692L];
+            if(reports.Count!=2 || XMonitor.Consensus(reports,published,published).Time!=post.Time ||
+               XMonitor.Consensus(new[]{original},published,published)!=null ||
+               XMonitor.Consensus(new[]{original,original.Replace("4pm","5pm")},published,published)!=null ||
+               XMonitor.Consensus(new[]{original,original.Replace("by","at")},published,published)!=null ||
+               XMonitor.Parse("Reset tomorrow by 4pm PDT",published,published)!=null ||
+               !XMonitor.Parse(original.Replace("by","around"),published,published).Label(published).StartsWith("约"))
+                throw new Exception("Source agreement");
+            var correction=XMonitor.Update("Codex reset tomorrow by 5pm PST",published.AddMinutes(1),published.AddMinutes(2));
+            var done=XMonitor.Update("Codex reset completed",published.AddMinutes(3),published.AddMinutes(4));
+            if(correction==null || done==null || ResetNotice.Resolve(post,correction,published.AddMinutes(2))!=correction ||
+                ResetNotice.Resolve(post,done,published.AddMinutes(4))!=null) throw new Exception("Updated schedule");
+            const string feed="<rss><channel><item><title>Codex usage limits</title><pubDate>Sun, 27 Dec 2026 01:21:52 GMT</pubDate><description><![CDATA[<b>Reset tomorrow by 4pm PST</b>]]></description></item></channel></rss>";
+            if(OfficialSources.Parse(feed,published).Time!=post.Time ||
+                OfficialSources.Parse(feed.Replace("Reset tomorrow by","Service restored at"),published)!=null ||
+                OfficialSources.Parse(feed.Replace("Codex","API"),published)!=null ||
+                OfficialSources.Parse(feed,published.AddDays(5))!=null) throw new Exception("Official RSS");
+            foreach(string account in OfficialSources.Accounts) {
+                string embed=@"{""author_url"":""https://x.com/USER"",""url"":""https://x.com/USER/status/2136995950824673692"",""html"":""<p>Codex usage limits reset tomorrow by 4pm PST</p>""}".Replace("USER",account);
+                if(XMonitor.FromEmbed(embed,2136995950824673692L,published,account).Time!=post.Time ||
+                   XMonitor.FromEmbed(embed,2136995950824673692L,published,"other")!=null ||
+                   XMonitor.FromEmbed(embed.Replace("Codex","ChatGPT"),2136995950824673692L,published,account)!=null)
+                    throw new Exception("Official profile attribution");
+            }
             var chip=new System.Windows.Controls.Border();
             var label=new System.Windows.Controls.TextBlock();
             RestBadge.StyleBadge(chip,label,null,121);

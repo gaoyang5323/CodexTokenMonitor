@@ -27,6 +27,12 @@ class Usage {
     double lastSpeed;
     DateTime speedAt,firstAt,quotaAt;
     double remaining;
+    long windowMinutes;
+    string plan;
+    DateTime recovered;
+    public bool HasRecovery(DateTime now) {
+        return recovered!=default(DateTime) && now>=recovered && now-recovered<TimeSpan.FromMinutes(10) && ResetUtc>now;
+    }
     public double? RemainingPercent { get { return expires>0 ? (double?)remaining : null; } }
     public bool HistoricalQuota { get { return expires>0 && expires<=(DateTime.UtcNow-Epoch).TotalSeconds; } }
     long expires;
@@ -43,6 +49,12 @@ class Usage {
                    NumberStyles.Float,CultureInfo.InvariantCulture,out used) ||
                double.IsNaN(used) || used<0 || used>100) continue;
             string period=minutes==10080?"周":minutes==1440?"日":minutes%60==0?(minutes/60)+"h":minutes+"m";
+            if(stamp<quotaAt) return;
+            string currentPlan=Get(limits,"plan_type") as string;
+            if(minutes!=windowMinutes || plan!=currentPlan || ResetUtc<=stamp) recovered=default(DateTime);
+            else if(stamp>quotaAt && stamp-quotaAt<=TimeSpan.FromHours(1) && ResetUtc-stamp>TimeSpan.FromMinutes(5) &&
+                    used<=10 && (100-used)-remaining>=30) recovered=stamp;
+            windowMinutes=minutes; plan=currentPlan;
             quotaAt=stamp;
             remaining=100-used;
             quota=period+"额度剩余 "+(100-used).ToString("0.#",CultureInfo.InvariantCulture)+"%";
@@ -65,6 +77,7 @@ class Usage {
         }
         if(history.quotaAt>quotaAt) {
             result.quotaAt=history.quotaAt; result.remaining=history.remaining;
+            result.recovered=history.recovered; result.windowMinutes=history.windowMinutes; result.plan=history.plan;
             result.quota=history.quota; result.expires=history.expires;
         }
         return result;

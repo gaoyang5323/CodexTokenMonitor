@@ -132,18 +132,54 @@ class Monitor : Window {
         IntPtr active;
         Usage latest=new Usage();
         DateTime nextNotice;
-        ResetNotice notice;
+        ResetNotice notice,xNotice;
+        readonly ResetNotice[] extra=new ResetNotice[5];
+        DateTime nextStatus,nextChanges,nextAccount;
+        int accountIndex;
+        void Poll(int slot,Func<ResetNotice> fetch) {
+            ThreadPool.QueueUserWorkItem(delegate {
+                var value=fetch();
+                tick.Dispatcher.BeginInvoke(new Action(delegate { extra[slot]=value; }));
+            });
+        }
+        void PollSources(DateTime now) {
+            if(now>=nextStatus) {
+                nextStatus=now.AddMinutes(15);
+                Poll(3,()=>OfficialSources.Fetch(OfficialSources.Status));
+            }
+            if(now>=nextChanges) {
+                nextChanges=now.AddHours(6);
+                Poll(4,()=>OfficialSources.Fetch(OfficialSources.Changes));
+            }
+            if(nextAccount==default(DateTime)) nextAccount=now.AddMinutes(3);
+            if(now>=nextAccount) {
+                int slot=accountIndex;
+                accountIndex=(slot+1)%OfficialSources.Accounts.Length;
+                nextAccount=now.AddMinutes(5);
+                Poll(slot,()=>XMonitor.Fetch(OfficialSources.Accounts[slot]));
+            }
+        }
         void UpdateTimes(DateTime now) {
             var toolbar=colors.Content;
+            if(toolbar.ShowNotice) PollSources(now);
             if(toolbar.ShowNotice && now>=nextNotice) {
                 nextNotice=now.AddMinutes(15);
                 ThreadPool.QueueUserWorkItem(delegate {
                     var result=ResetNotice.Fetch();
                     tick.Dispatcher.BeginInvoke(new Action(delegate { notice=result; }));
                 });
+                ThreadPool.QueueUserWorkItem(delegate {
+                    var result=XMonitor.Fetch();
+                    tick.Dispatcher.BeginInvoke(new Action(delegate { xNotice=result; }));
+                });
             }
             string personal=latest.ResetUtc>now ? ResetNotice.Local(latest.ResetUtc,now) : "待更新";
-            string official=notice!=null && notice.Time>now ? notice.Label(now) : "";
+            if(latest.HasRecovery(now)) personal="疑似恢复 · "+personal;
+            var newest=xNotice;
+            foreach(var candidate in extra)
+                if(candidate!=null && (newest==null || candidate.Posted>newest.Posted)) newest=candidate;
+            var next=ResetNotice.Resolve(notice,newest,now);
+            string official=next==null ? "" : next.Label(now);
             if(toolbar.Personal==personal && toolbar.Official==official) return;
             toolbar.Personal=personal; toolbar.Official=official;
             foreach(var view in views.Values) view.lastWidth=0;

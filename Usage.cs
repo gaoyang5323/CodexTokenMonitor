@@ -30,6 +30,7 @@ class Usage {
     public double? RemainingPercent { get { return expires>0 ? (double?)remaining : null; } }
     public bool HistoricalQuota { get { return expires>0 && expires<=(DateTime.UtcNow-Epoch).TotalSeconds; } }
     long expires;
+    public DateTime ResetUtc { get { return expires>0 && expires<=253402300799L ? Epoch.AddSeconds(expires) : DateTime.MinValue; } }
     public string Quota { get { return (HistoricalQuota?"上次":"")+quota; } }
     void ReadLimits(object limits,DateTime stamp) {
         if(Get(limits,"limit_id") as string!="codex") return;

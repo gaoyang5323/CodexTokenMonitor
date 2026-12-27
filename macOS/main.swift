@@ -79,7 +79,22 @@ final class Overlay {
         }
     }
     func display(_ sample:Sample,_ settings:ToolbarSettings) {
-        label.stringValue = sample.metrics(settings)
+        let text = NSMutableAttributedString(string:sample.metrics(settings),attributes:[
+            .font:label.font ?? NSFont.systemFont(ofSize:13),
+            .foregroundColor:label.textColor ?? .labelColor
+        ])
+        for (key,symbol,description) in [("个人","clock.arrow.circlepath","个人额度恢复"),
+                                         ("官方","megaphone","官方重置预告")] {
+            let range = (text.string as NSString).range(of:key)
+            guard range.location != NSNotFound,
+                  let image = NSImage(systemSymbolName:symbol,accessibilityDescription:description)?
+                    .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize:13,weight:.medium)) else { continue }
+            let icon = NSTextAttachment()
+            icon.image = image
+            icon.bounds = NSRect(x:0,y:-3,width:16,height:16)
+            text.replaceCharacters(in:range,with:NSAttributedString(attachment:icon))
+        }
+        label.attributedStringValue = text
         quote.stringValue = settings.shown[4] ? settings.motto : ""
         let frames = settings.layout(width:panel.frame.width,
             metrics:label.stringValue.isEmpty ? 0 : ceil(label.intrinsicContentSize.width),
@@ -119,6 +134,8 @@ final class Controller: NSObject, NSApplicationDelegate {
     let prefs = UserDefaults.standard
     var key = "text"
     var nextRead = Date.distantPast
+    var nextNotice = Date.distantPast
+    var notice: ResetFeed?
     var busy = false
     var target: NSRunningApplication?
     var lastCheck = Date.distantPast
@@ -235,6 +252,10 @@ final class Controller: NSObject, NSApplicationDelegate {
             overlay.badge.sync(overlay.panel,reminder:reminder,now:now,tint:overlay.label.textColor ?? .labelColor,countdown:toolbar.shown[3])
         }
         if visible.isEmpty { return }
+        if toolbar.shown[6] && now >= nextNotice {
+            nextNotice = now.addingTimeInterval(900)
+            ResetFeed.fetch { feed in DispatchQueue.main.async { self.notice = feed } }
+        }
         if !busy && now >= nextRead {
             busy = true
             nextRead = now.addingTimeInterval(1)
@@ -242,7 +263,8 @@ final class Controller: NSObject, NSApplicationDelegate {
                 let value = self.reader.latest()
                 DispatchQueue.main.async {
                     self.latest = value
-                    for overlay in self.overlays.values { overlay.display(value,self.toolbar) }
+                    self.latest.notice = self.notice
+                    for overlay in self.overlays.values { overlay.display(self.latest,self.toolbar) }
                     self.busy = false
                 }
             }
@@ -253,7 +275,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 if CommandLine.arguments.contains("--test") {
     RestClock.test()
     var toolbar = ToolbarSettings()
-    toolbar.shown = [false,true,false,false,true]
+    toolbar.shown = [false,true,false,false,true,false,false]
     precondition(Sample().metrics(toolbar) == "TTFT 待测")
     toolbar.follow = false
     toolbar.quotePosition = 0

@@ -14,6 +14,7 @@ struct Sample {
     var quotaAt = Date.distantPast
     var quota: String?
     var expires = Date.distantPast
+    var notice: ResetFeed?
     mutating func remember(_ other: Sample) {
         if other.rateAt > rateAt { rate = other.rate; rateAt = other.rateAt }
         if other.firstAt > firstAt { first = other.first; firstAt = other.firstAt }
@@ -47,10 +48,19 @@ struct Sample {
         let speed = rate.map { String(format:"%.1f t/s",$0) } ?? "待测"
         let delay = first.map { String(format:"%.1fs",$0) } ?? "待测"
         var items = [String]()
-        if settings.shown[0] { items.append("ϟ \(speed)") }
-        if settings.shown[1] { items.append("TTFT \(delay)") }
-        if settings.shown[2] { items.append(quotaText(at:Date())) }
-        return items.joined(separator:"  ·  ")
+        let show = settings.shown
+        if show[0] && show[1] {
+            items.append("ϟ " + speed.replacingOccurrences(of:" t/s",with:"") + " · " + delay)
+        } else if show[0] { items.append("ϟ " + speed) }
+        else if show[1] { items.append("TTFT " + delay) }
+        let now = Date()
+        var amount = show[2] ? quotaText(at:now) : ""
+        if show[5] {
+            amount += (show[2] ? " · " : "个人 ") + (expires > now ? ResetFeed.local(expires,now) : "待更新")
+        }
+        if !amount.isEmpty { items.append(amount) }
+        if show[6], let time = notice?.label(now), time != "暂无" { items.append("官方 " + time) }
+        return items.joined(separator:"  │  ")
     }
 }
 

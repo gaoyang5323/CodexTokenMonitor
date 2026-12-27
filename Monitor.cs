@@ -131,6 +131,23 @@ class Monitor : Window {
         bool attached,busy;
         IntPtr active;
         Usage latest=new Usage();
+        DateTime nextNotice;
+        ResetNotice notice;
+        void UpdateTimes(DateTime now) {
+            var toolbar=colors.Content;
+            if(toolbar.ShowNotice && now>=nextNotice) {
+                nextNotice=now.AddMinutes(15);
+                ThreadPool.QueueUserWorkItem(delegate {
+                    var result=ResetNotice.Fetch();
+                    tick.Dispatcher.BeginInvoke(new Action(delegate { notice=result; }));
+                });
+            }
+            string personal=latest.ResetUtc>now ? ResetNotice.Local(latest.ResetUtc,now) : "待更新";
+            string official=notice!=null && notice.Time>now ? notice.Label(now) : "";
+            if(toolbar.Personal==personal && toolbar.Official==official) return;
+            toolbar.Personal=personal; toolbar.Official=official;
+            foreach(var view in views.Values) view.lastWidth=0;
+        }
         readonly Integration startup;
         public Manager(ColorSettings settings,Integration integration) {
             startup=integration;
@@ -180,6 +197,7 @@ class Monitor : Window {
                 catch(Exception) { data=latest; }
                 tick.Dispatcher.BeginInvoke(new Action(delegate {
                     latest=data;
+                    UpdateTimes(DateTime.UtcNow);
                     foreach(var v in views.Values) Paint(v.bar,data);
                     busy=false;
                 }));

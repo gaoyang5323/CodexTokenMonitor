@@ -85,8 +85,10 @@ sealed class ColorSettings : IDisposable {
     }
     public static void Apply(Border bar,Border frame,string text,string outline) {
         var brush=(Brush)new BrushConverter().ConvertFromString(text);
-        foreach(string name in new[]{"Rate","Delay","Unit","Caption","Quota","Motto"})
+        foreach(string name in new[]{"Rate","Delay","Unit","Caption","Quota","Motto","Personal","Official"})
             ((TextBlock)bar.FindName(name)).Foreground=brush;
+        foreach(string iconName in new[]{"PersonalIcon","OfficialIcon"})
+            ((System.Windows.Shapes.Path)bar.FindName(iconName)).Stroke=brush;
         ((System.Windows.Shapes.Path)bar.FindName("Bolt")).Fill=brush;
         ((System.Windows.Shapes.Ellipse)bar.FindName("QuotaTrack")).Stroke=brush;
         ((System.Windows.Shapes.Path)bar.FindName("QuotaArc")).Stroke=brush;

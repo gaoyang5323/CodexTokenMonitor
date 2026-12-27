@@ -90,7 +90,7 @@ final class Reminder: NSObject {
 
 // Only the small reminder panel accepts clicks, and only after the deadline.
 final class RestBadge {
-    let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:80,height:24),
+    let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:96,height:28),
                         styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
     private let button = NSButton(title:"",target:nil,action:nil)
     private var last: Int?
@@ -103,7 +103,7 @@ final class RestBadge {
         panel.ignoresMouseEvents = true
         button.isBordered = false
         button.wantsLayer = true
-        button.layer?.cornerRadius = 11
+        button.layer?.cornerRadius = 14
         button.action = #selector(Reminder.restart)
         panel.contentView = button
     }
@@ -113,21 +113,26 @@ final class RestBadge {
             return
         }
         let frame = parent.frame
-        let origin = NSPoint(x:frame.maxX-254, y:frame.minY+8)
+        let origin = NSPoint(x:frame.maxX-270, y:frame.minY+6)
         if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
         if last != left || button.contentTintColor != tint {
             last = left
             button.contentTintColor = tint
             button.target = reminder
             panel.ignoresMouseEvents = left != 0
-            button.layer?.backgroundColor = (left == 0 ? NSColor.systemOrange : NSColor.clear).cgColor
-            let title = left == 0 ? "休息一下" : String(format:"☕ %02d:%02d",left/60,left%60)
+            button.layer?.borderColor = NSColor.white.cgColor
+            button.layer?.borderWidth = left == 0 ? 2 : left <= 120 ? 1 : 0
+            button.layer?.backgroundColor = (left <= 120 ? rgb(0xFFD464) : NSColor.clear).cgColor
+            let title = left == 0 ? "☕ 休息一下" : String(format:"☕ %02d:%02d",left/60,left%60)
             button.attributedTitle = NSAttributedString(string:title,attributes:[
-                .foregroundColor:left == 0 ? NSColor.black : tint,
-                .font:NSFont.monospacedDigitSystemFont(ofSize:12,weight:.semibold)])
+                .foregroundColor:left <= 120 ? NSColor.black : tint,
+                .font:NSFont.monospacedDigitSystemFont(ofSize:left == 0 ? 14 : 13,weight:left <= 120 ? .bold : .semibold)])
             button.toolTip = left == 0 ? "点击重新计时" : nil
         }
-        panel.alphaValue = left == 0 ? CGFloat(0.78+0.22*cos(now.timeIntervalSinceReferenceDate * .pi)) : 1
+        if left == 0 {
+            let pulse = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : (1+cos(now.timeIntervalSinceReferenceDate * .pi))/2
+            button.layer?.backgroundColor = NSColor(srgbRed:1, green:CGFloat(120+55*pulse)/255, blue:CGFloat(45+25*pulse)/255, alpha:1).cgColor
+        }
         if panel.parent == nil { parent.addChildWindow(panel,ordered:.above) }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }

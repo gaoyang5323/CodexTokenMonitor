@@ -1,7 +1,7 @@
 import AppKit
 
 struct ToolbarSettings: Codable {
-    var shown = [true,true,true,true,true]
+    var shown = [true,true,true,true,true,true,false]
     var motto = ""
     var position = 50.0
     var quotePosition = 75.0
@@ -9,14 +9,15 @@ struct ToolbarSettings: Codable {
 
     static func load() -> Self {
         guard let data = UserDefaults.standard.data(forKey:"toolbar"),
-              let saved = try? JSONDecoder().decode(Self.self,from:data),
-              saved.shown.count == 5 else { return Self() }
+              var saved = try? JSONDecoder().decode(Self.self,from:data),
+              [5,7].contains(saved.shown.count) else { return Self() }
+        if saved.shown.count == 5 { saved.shown += [true,false] }
         return saved
     }
 
     func layout(width:CGFloat, metrics:CGFloat, quote:CGFloat) -> (CGRect,CGRect) {
         let left:CGFloat = 120
-        let right = width-266
+        let right = width-282
         let meter = min(metrics,right-left)
         let gap:CGFloat = meter > 0 ? 18 : 0
         let room = right-left-meter-gap
@@ -40,7 +41,7 @@ struct ToolbarSettings: Codable {
 
 final class ToolbarEditor: NSObject, NSTextFieldDelegate {
     let dialog = NSAlert()
-    let view = NSView(frame:NSRect(x:0,y:0,width:360,height:280))
+    let view = NSView(frame:NSRect(x:0,y:0,width:360,height:308))
     let input = NSTextField(frame:NSRect(x:0,y:164,width:360,height:24))
     let follow = NSButton(checkboxWithTitle:"格言跟随指标",target:nil,action:nil)
     let sliders = [NSSlider(),NSSlider()]
@@ -52,9 +53,9 @@ final class ToolbarEditor: NSObject, NSTextFieldDelegate {
         self.preview = preview
         dialog.messageText = "顶栏内容"
         dialog.informativeText = "格言留空时隐藏。隐藏倒计时后，到点仍会提醒。"
-        for (i,name) in ["输出速率","首字等待 (TTFT)","剩余额度","休息倒计时","个人格言"].enumerated() {
+        for (i,name) in ["输出速率","首字等待 (TTFT)","剩余额度","休息倒计时","个人格言","个人恢复时间","官方预告（联网）"].enumerated() {
             let box = NSButton(checkboxWithTitle:name,target:self,action:#selector(update))
-            box.frame = NSRect(x:CGFloat(i%2)*180,y:250-CGFloat(i/2)*28,width:175,height:24)
+            box.frame = NSRect(x:CGFloat(i%2)*180,y:278-CGFloat(i/2)*28,width:175,height:24)
             box.state = old.shown[i] ? .on : .off
             checks.append(box)
             view.addSubview(box)

@@ -99,18 +99,21 @@ sealed class Glass {
         surface.Background=new DrawingBrush(layer);
         LayoutTint(surface,bar);
         frame.BorderBrush=edge==null?Gradient(false,Left,Mix(Left,Mid,.55),Mid,Right):new SolidColorBrush(Parse(edge));
-        ((System.Windows.Shapes.Path)bar.FindName("QuotaArc")).Stroke=
+        var orange=new SolidColorBrush(darkText?Parse("#943700"):Parse("#FFBF74"));
+        ((System.Windows.Shapes.Path)bar.FindName("OfficialIcon")).Stroke=orange;
+        ((TextBlock)bar.FindName("Official")).Foreground=orange;
+        ((System.Windows.Shapes.Path)bar.FindName("PersonalIcon")).Stroke=
+            ((System.Windows.Shapes.Path)bar.FindName("QuotaArc")).Stroke=
             ((System.Windows.Shapes.Path)bar.FindName("Bolt")).Fill=new SolidColorBrush(
             darkText?Mix(Mid,Parse("#250770"),.75):Mix(Right,Colors.White,.65));
     }
-    public void Capsule(Border chip,bool due) {
+    public void Capsule(Border chip) {
         chip.CornerRadius=new CornerRadius(14);
         chip.BorderThickness=new Thickness(1);
         chip.BorderBrush=Gradient(true,Parse("#DCFFFFFF"),Parse("#45FFFFFF"),Parse("#84FFFFFF"));
         Color baseColor=Light?Parse("#FFFFFF"):Parse("#10142F");
         Color tone=Mix(baseColor,Mid,Light?.23:.36);
-        chip.Background=due?Gradient(true,Parse("#FFFFE4CB"),Parse("#FFFFA46E"),Parse("#FFFFCA94")):
-            Gradient(true,Alpha(Mix(tone,Colors.White,.33),238),Alpha(tone,223),
+        chip.Background=Gradient(true,Alpha(Mix(tone,Colors.White,.33),238),Alpha(tone,223),
                 Alpha(Mix(tone,Left,.12),230),Alpha(Mix(tone,Colors.White,.17),225));
     }
     public static void Preview(Func<Border> pill) {
@@ -119,14 +122,16 @@ sealed class Glass {
             var bar=pill();
             var frame=new Border { Width=800, Height=40, BorderThickness=new Thickness(1) };
             var row=Row(bar);
-            var badge=new Border { Width=80,Height=24,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,0,RestBadge.RightInset,0) };
-            var due=g==Themes[4];
-            badge.Child=new TextBlock { Text=due?"休息一下":"☕ 42:18",Foreground=due?Brushes.Black:new SolidColorBrush(Parse(g.Ink)),
+            var badge=new Border { Width=RestBadge.BadgeWidth,Height=28,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,0,RestBadge.RightInset,0) };
+            var left=g==Themes[4]?0:g==Themes[3]?90:2538;
+            badge.Child=new TextBlock { Text=left==0?"☕ 休息一下":left==90?"☕ 01:30":"☕ 42:18",Foreground=left<=RestBadge.WarningSeconds?Brushes.Black:new SolidColorBrush(Parse(g.Ink)),
                 VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center,FontWeight=FontWeights.SemiBold };
             row.Children.Add(badge); frame.Child=row;
             ColorSettings.Apply(bar,frame,g.Ink,ColorSettings.Blue);
             Monitor.PaintQuota(bar,53);
-            g.Paint(bar,frame,null); g.Capsule(badge,due);
+            bar.HorizontalAlignment=HorizontalAlignment.Center;
+            new Toolbar { Selected=Toolbar.Items.All, Personal="01/03 09:43", Official=g==Themes[1]?"明日 08:00前":"" }.Layout(bar,800);
+            g.Paint(bar,frame,null); RestBadge.StyleBadge(badge,(TextBlock)badge.Child,g,left);
             frame.Measure(new Size(800,40)); frame.Arrange(new Rect(0,0,800,40));
             frame.UpdateLayout();
             LayoutTint(Surface(frame),bar);

@@ -24,7 +24,7 @@ static class UsageTests {
             var fresh=new Usage();
             fresh.Feed(meta); fresh.Feed(start.Replace("10:00:00","10:01:00"));
             var held=fresh.Snapshot(q);
-            if(held.Speed!=68.5 || held.First!=1.8 || held.RemainingPercent!=0 || fresh.Output!=0)
+            if(held.Speed!=68.5 || held.First!=1.8 || held.ResetUtc.Year!=2100 || held.RemainingPercent!=0 || fresh.Output!=0)
                 throw new Exception("New chat fallback");
             fresh.Feed(count.Replace("10:00:15","10:01:10"));
             var partial=fresh.Snapshot(held);
@@ -70,8 +70,40 @@ static class ToolbarTests {
         string file=Path.GetTempFileName();
         try {
             var config=Toolbar.Load(file);
+            string json=@"{""demoMode"":false,""dataSource"":""remote-api"",""announcements"":[
+                {""providerId"":""chatgpt"",""product"":""Codex"",""status"":""scheduled"",""scheduleType"":""deadline"",""scheduledFor"":""2030-01-01T12:00:00Z""}]}";
+            var now=new DateTime(2030,1,1,11,0,0,DateTimeKind.Utc);
+            var notice=ResetNotice.Parse(json,now);
+            if(notice.Time!=now.AddHours(1) || !notice.Label(now).EndsWith("前") ||
+                notice.Label(now.AddHours(1))!="暂无" || ResetNotice.Parse(json.Replace("false","true"),now)!=null ||
+                ResetNotice.Parse(json.Replace("Codex","Claude"),now).Time!=DateTime.MinValue) throw new Exception("Reset notice");
+            var chip=new System.Windows.Controls.Border();
+            var label=new System.Windows.Controls.TextBlock();
+            RestBadge.StyleBadge(chip,label,null,121);
+            if(chip.BorderThickness.Left!=0) throw new Exception("Early rest warning");
+            RestBadge.StyleBadge(chip,label,null,120);
+            if(chip.BorderThickness.Left!=1) throw new Exception("Missing rest warning");
+            RestBadge.StyleBadge(chip,label,null,0);
+            if(chip.BorderThickness.Left!=2 || label.FontSize!=14) throw new Exception("Missing rest alert");
+            if(ResetNotice.Local(now.AddDays(1),now).IndexOf("明日")!=0) throw new Exception("Tomorrow");
             config.Layout(bar,1200);
-            if(bar.Width!=274 || !config.Countdown) throw new Exception("Default toolbar");
+            if(bar.Width!=210 || !config.Countdown) throw new Exception("Default toolbar");
+            config.Selected=Toolbar.Items.All;
+            config.Personal="12/27 08:00"; config.Official="12/28 18:00前";
+            config.Layout(bar,1200);
+            if(bar.Width<380) throw new Exception("Missing reset labels");
+            var official=(System.Windows.Controls.TextBlock)bar.FindName("Official");
+            var separator=(System.Windows.Controls.Border)bar.FindName("OfficialSeparator");
+            if(official.Text!=config.Official || separator.Visibility!=System.Windows.Visibility.Visible)
+                throw new Exception("Reset icon label");
+            config.Selected=Toolbar.Items.Official;
+            config.Layout(bar,1200);
+            if(separator.Visibility!=System.Windows.Visibility.Collapsed ||
+                ((System.Windows.Controls.StackPanel)bar.FindName("PersonalGroup")).Visibility!=System.Windows.Visibility.Collapsed)
+                throw new Exception("Standalone announcement");
+            config.Selected=Toolbar.Items.All;
+            config.Layout(bar,640);
+            if(bar.Width!=210) throw new Exception("Narrow reset labels");
             config.Motto="专注当下"+new string('字',80);
             config.Follow=false; config.Position=80; config.MottoPosition=20;
             config.Selected=Toolbar.Items.Delay|Toolbar.Items.Motto;
@@ -95,7 +127,7 @@ static class ToolbarTests {
                 bar.Measure(new System.Windows.Size(width,40));
                 bar.Arrange(new System.Windows.Rect(0,0,bar.Width,28));
                 double mid=width/2.0+((System.Windows.Media.TranslateTransform)bar.RenderTransform).X;
-                if(mid-bar.Width/2<107 || mid+bar.Width/2>width-254) throw new Exception("Unsafe position");
+                if(mid-bar.Width/2<107 || mid+bar.Width/2>width-270) throw new Exception("Unsafe position");
                 if((grid.Width>0)!=((i&7)!=0) || (motto.Width>0)!=((i&16)!=0 && (width>=800 || (i&7)!=7)))
                     throw new Exception("Content selection "+i+" at "+width);
                 if(grid.Width>0 && motto.Width>0 && grid.Margin.Left+grid.Width>motto.Margin.Left &&

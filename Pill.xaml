@@ -8,6 +8,7 @@
   <Grid.ColumnDefinitions>
    <ColumnDefinition Width="16"/><ColumnDefinition Width="70"/><ColumnDefinition Width="12"/>
    <ColumnDefinition Width="36"/><ColumnDefinition Width="44"/><ColumnDefinition Width="12"/><ColumnDefinition Width="60"/>
+   <ColumnDefinition Width="0"/><ColumnDefinition Width="0"/>
   </Grid.ColumnDefinitions>
   <Path Name="Bolt" VerticalAlignment="Center" Fill="#B070FF" Data="M 8,0 L 1,8 L 6,8 L 4,15 L 13,5 L 8,5 Z"/>
   <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -28,6 +29,21 @@
     <TextBlock Name="Quota" FontWeight="Bold" FontSize="12" Text="待测"/>
    </Viewbox>
   </Grid>
+  <StackPanel Name="PersonalGroup" Grid.Column="7" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+   <Border Name="PersonalSeparator" Width="1" Height="13" Margin="7,0,9,0" Background="#85ACACBF"/>
+   <TextBlock Name="PersonalDot" Text="·" Foreground="{Binding Foreground, ElementName=Personal}" VerticalAlignment="Center" Margin="3,0,7,0" FontWeight="Bold"/>
+   <Path Name="PersonalIcon" Width="16" Height="16" Margin="0,0,5,0" VerticalAlignment="Center"
+    StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+    AutomationProperties.Name="个人额度恢复" Data="M 2,5.5 A 6.5,6.5 0 1 1 1.7,10 M 1.7,1.7 V 5.7 H 5.7 M 8,4.5 V 8 L 10.6,9.6"/>
+   <TextBlock Name="Personal" VerticalAlignment="Center" FontFamily="Segoe UI, Microsoft YaHei UI" FontWeight="SemiBold"/>
+  </StackPanel>
+  <StackPanel Name="OfficialGroup" Grid.Column="8" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+   <Border Name="OfficialSeparator" Width="1" Height="13" Margin="7,0,9,0" Background="#85ACACBF"/>
+   <Path Name="OfficialIcon" Width="16" Height="16" Margin="0,0,5,0" VerticalAlignment="Center"
+    StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+    AutomationProperties.Name="官方重置预告" Data="M 2.5,5 H 6 L 13,1.8 V 12.2 L 6,9 H 2.5 Q 1,9 1,7 V 7 Q 1,5 2.5,5 Z M 6,5 V 9 M 3.2,9 L 4.7,14 H 7 L 5.5,9 M 15,6 V 8"/>
+   <TextBlock Name="Official" VerticalAlignment="Center" FontFamily="Segoe UI, Microsoft YaHei UI" FontWeight="SemiBold"/>
+  </StackPanel>
  </Grid>
   <Border Name="Divider" HorizontalAlignment="Left" Width="1" Height="13" Background="#85ACACBF" Visibility="Collapsed"/>
   <TextBlock Name="Motto" HorizontalAlignment="Left" VerticalAlignment="Center" FontFamily="Microsoft YaHei UI"

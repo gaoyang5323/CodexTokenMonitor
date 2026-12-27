@@ -87,6 +87,8 @@ sealed class RestClock {
 
 // A separate nonactivating hit target keeps the full title guide click-through.
 sealed class RestBadge : Window {
+    public const int BadgeWidth=96;
+    public const int WarningSeconds=120;
     readonly TextBlock label=new TextBlock { FontSize=12,FontWeight=FontWeights.SemiBold,
         VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center };
     readonly Border chip=new Border { CornerRadius=new CornerRadius(11) };
@@ -98,7 +100,7 @@ sealed class RestBadge : Window {
         clock=timer;
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
         ShowActivated=false; ShowInTaskbar=false; AllowsTransparency=true;
-        Background=Brushes.Transparent; Width=80; Height=24;
+        Background=Brushes.Transparent; Width=BadgeWidth; Height=28;
         chip.Child=label; Content=chip;
         Handle=new WindowInteropHelper(this).EnsureHandle();
         Monitor.PassThrough(Handle,true);
@@ -117,10 +119,21 @@ sealed class RestBadge : Window {
         RefreshSurface();
     }
     void RefreshSurface() {
-        if(glass!=null) glass.Capsule(chip,due);
+        StyleBadge(chip,label,glass,remaining);
+    }
+    internal static void StyleBadge(Border box,TextBlock text,Glass theme,int left) {
+        bool warning=left>=0 && left<=WarningSeconds;
+        text.FontSize=left==0?14:13;
+        text.FontWeight=warning?FontWeights.Bold:FontWeights.SemiBold;
+        box.CornerRadius=new CornerRadius(14);
+        if(warning) {
+            box.BorderThickness=new Thickness(left==0?2:1);
+            box.BorderBrush=Brushes.White;
+            box.Background=new SolidColorBrush(left==0?Color.FromRgb(255,130,54):Color.FromRgb(255,212,100));
+        } else if(theme!=null) theme.Capsule(box);
         else {
-            chip.BorderThickness=new Thickness(0); chip.BorderBrush=null;
-            chip.Background=due?Brushes.DarkOrange:Brushes.Transparent;
+            box.BorderThickness=new Thickness(0); box.BorderBrush=null;
+            box.Background=Brushes.Transparent;
         }
     }
     public void Update(DateTime now, Brush tint, bool countdown=true) {
@@ -131,19 +144,22 @@ sealed class RestBadge : Window {
             remaining=left; due=left==0;
             Monitor.PassThrough(Handle,!due);
             Cursor=due?Cursors.Hand:Cursors.Arrow;
-            label.Text=due?"休息一下":String.Format("☕ {0:00}:{1:00}",left/60,left%60);
+            label.Text=due?"☕ 休息一下":String.Format("☕ {0:00}:{1:00}",left/60,left%60);
             RefreshSurface();
             chip.ToolTip=due?"点击重新计时":null;
         }
-        label.Foreground=due?Brushes.Black:tint;
-        chip.Opacity=due ? 0.78+0.22*Math.Cos(now.TimeOfDay.TotalSeconds*Math.PI) : 1;
+        label.Foreground=left<=WarningSeconds?Brushes.Black:tint;
+        if(due && SystemParameters.ClientAreaAnimation) {
+            double pulse=(1+Math.Cos(now.TimeOfDay.TotalSeconds*Math.PI))/2;
+            ((SolidColorBrush)chip.Background).Color=Color.FromRgb(255,(byte)(120+55*pulse),(byte)(45+25*pulse));
+        }
     }
     public const int RightInset=166;
     public void Place(IntPtr guide,int x,int y,int width,double scale) {
         if(remaining<0) return;
         int left=x+width-(int)Math.Round((RightInset+Width)*scale);
-        int top=y+(int)Math.Round(8*scale);
+        int top=y+(int)Math.Round(6*scale);
         if(!IsVisible) { Left=left/scale; Top=top/scale; Show(); }
-        Monitor.PlaceBadge(Handle,guide,left,top,(int)Math.Round(80*scale),(int)Math.Round(24*scale));
+        Monitor.PlaceBadge(Handle,guide,left,top,(int)Math.Round(Width*scale),(int)Math.Round(Height*scale));
     }
 }

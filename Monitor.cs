@@ -122,6 +122,31 @@ class Monitor : Window {
         try { using(var proc=Process.GetProcessById(pid)) return proc.StartTime.ToUniversalTime(); }
         catch(Exception) { return DateTime.UtcNow; }
     }
+    [DllImport("oleacc.dll")]
+    static extern int AccessibleObjectFromWindow(IntPtr host,uint objectId,ref Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible root);
+
+    // Electron exports the selected conversation as the document name. Stop at
+    // the document boundary so we never inspect its messages or sidebar.
+    internal static string DocumentTitle(IntPtr host) {
+        try {
+            var iid=typeof(Accessibility.IAccessible).GUID;
+            Accessibility.IAccessible root;
+            if(AccessibleObjectFromWindow(host,0xfffffffc,ref iid,out root)!=0) return null;
+            int budget=100;
+            return FindDocument(root,0,ref budget);
+        } catch(COMException) { return null; }
+    }
+    static string FindDocument(Accessibility.IAccessible node,int depth,ref int budget) {
+        if(node==null || depth>16 || --budget<0) return null;
+        if((int)node.get_accRole(0)==15) return node.get_accName(0)??"";
+        int count=Math.Min(24,node.accChildCount);
+        for(int i=1;i<=count && budget>0;i++) {
+            var title=FindDocument(node.get_accChild(i) as Accessibility.IAccessible,depth+1,ref budget);
+            if(title!=null) return title;
+        }
+        return null;
+    }
     sealed class Manager {
         readonly Sessions sessions=new Sessions();
         readonly DispatcherTimer tick=new DispatcherTimer();
@@ -130,7 +155,7 @@ class Monitor : Window {
         DateTime seen=DateTime.UtcNow,check,read;
         bool attached,busy;
         IntPtr active;
-        Usage latest=new Usage();
+
         DateTime nextNotice;
         ResetNotice notice,xNotice;
         readonly ResetNotice[] extra=new ResetNotice[5];
@@ -173,15 +198,13 @@ class Monitor : Window {
                     tick.Dispatcher.BeginInvoke(new Action(delegate { xNotice=result; }));
                 });
             }
-            string personal=latest.ResetUtc>now ? ResetNotice.Local(latest.ResetUtc,now) : "待更新";
-            if(latest.HasRecovery(now)) personal="疑似恢复 · "+personal;
             var newest=xNotice;
             foreach(var candidate in extra)
                 if(candidate!=null && (newest==null || candidate.Posted>newest.Posted)) newest=candidate;
             var next=ResetNotice.Resolve(notice,newest,now);
             string official=next==null ? "" : next.Label(now);
-            if(toolbar.Personal==personal && toolbar.Official==official) return;
-            toolbar.Personal=personal; toolbar.Official=official;
+            if(toolbar.Official==official) return;
+            toolbar.Official=official;
             foreach(var view in views.Values) view.lastWidth=0;
         }
         readonly Integration startup;
@@ -215,7 +238,6 @@ class Monitor : Window {
                     views.Add(host,v);
                     v.Track(host);
                     colors.Style(v.bar,v.frame,v.badge);
-                    Paint(v.bar,latest);
                 }
                 tick.Interval=TimeSpan.FromMilliseconds(hosts.Count>0 ? 100 : 1000);
                 if(hosts.Count>0) { seen=now; attached=true; }
@@ -227,14 +249,25 @@ class Monitor : Window {
             foreach(var pair in views) pair.Value.Sync(pair.Key,fg);
             if(busy || now<read || !views.Values.Any(v=>v.IsVisible)) return;
             read=now.AddSeconds(1); busy=true;
+            var targets=views.Where(p=>p.Value.IsVisible).ToArray();
             ThreadPool.QueueUserWorkItem(delegate {
-                Usage data;
-                try { data=sessions.Latest(); }
-                catch(Exception) { data=latest; }
+                var data=new Dictionary<IntPtr,Usage>();
+                bool ready=false;
+                try { sessions.RefreshIndex(); ready=true; }
+                catch(Exception) { /* Missing or locked index: clear stale readings below. */ }
+                if(ready) foreach(var pair in targets) {
+                    try { data[pair.Key]=sessions.ForTitle(DocumentTitle(pair.Key)); }
+                    catch(Exception) { /* A closing window must not interrupt the others. */ }
+                }
                 tick.Dispatcher.BeginInvoke(new Action(delegate {
-                    latest=data;
-                    UpdateTimes(DateTime.UtcNow);
-                    foreach(var v in views.Values) Paint(v.bar,data);
+                    var stamp=DateTime.UtcNow;
+                    UpdateTimes(stamp);
+                    foreach(var pair in targets) {
+                        Monitor view;
+                        Usage value;
+                        if(views.TryGetValue(pair.Key,out view) && view==pair.Value)
+                            view.Display(data.TryGetValue(pair.Key,out value)?value:new Usage(),stamp);
+                    }
                     busy=false;
                 }));
             });
@@ -256,6 +289,13 @@ class Monitor : Window {
             IsWindowVisible(w) && !IsIconic(w)) Align(w);
     }
     readonly RestBadge badge;
+    string personalTime="待更新";
+    void Display(Usage data,DateTime now) {
+        Paint(bar,data);
+        string value=data.ResetUtc>now ? ResetNotice.Local(data.ResetUtc,now) : "待更新";
+        if(data.HasRecovery(now)) value="疑似恢复 · "+value;
+        if(personalTime!=value) { personalTime=value; lastWidth=0; }
+    }
     readonly Toolbar toolbar;
     Monitor(RestClock clock=null,Toolbar content=null) {
         toolbar=content ?? new Toolbar();
@@ -304,11 +344,15 @@ class Monitor : Window {
         if(r.R-r.L<640*scale || r.B-r.T<320*scale) { if(IsVisible) Hide(); return; }
         int x=r.L,y=r.T;
         int width=r.R-r.L,height=(int)Math.Round(40*scale);
-        bool resize=!IsVisible || width!=lastWidth || height!=lastHeight;
+        // WPF and the shell can resize a layered window without moving its host.
+        RectI actual;
+        bool resize=!IsVisible || width!=lastWidth || height!=lastHeight ||
+            !GetWindowRect(hwnd,out actual) || actual.R-actual.L!=width || actual.B-actual.T!=height ||
+            actual.L!=x || actual.T!=y;
         if(resize || x!=lastX || y!=lastY) {
             if(resize) {
                 frame.BorderThickness=new Thickness(1.0/scale);
-                toolbar.Layout(bar,width/scale,scale);
+                toolbar.Layout(bar,width/scale,scale,personalTime);
                 Glass.LayoutTint(Glass.Surface(frame),bar);
             }
             if(!IsVisible) { Left=x/scale; Top=y/scale; Show(); }
@@ -349,6 +393,17 @@ class Monitor : Window {
             if(GetWindow(a,3)!=one.hwnd || GetWindow(b,3)!=two.hwnd) throw new Exception("Window stacking");
             if(!one.badge.IsVisible || !two.badge.IsVisible || (GetWindowLong(one.badge.Handle,-20)&32)==0)
                 throw new Exception("Countdown pass-through");
+            // A shell restore must not turn an overlay into a full-window panel.
+            SetWindowPos(one.badge.Handle,IntPtr.Zero,-12000,-12000,1945,1105,0x14);
+            SetWindowPos(one.hwnd,IntPtr.Zero,-12000,-12000,1945,1105,0x14);
+            one.Sync(a,a);
+            RectI recovered;
+            double scale=GetDpiForWindow(a)/96.0;
+            if(!GetWindowRect(one.badge.Handle,out recovered) ||
+               recovered.R-recovered.L!=Math.Round(RestBadge.BadgeWidth*scale) ||
+               recovered.B-recovered.T!=Math.Round(RestBadge.BadgeHeight*scale) ||
+               !GetWindowRect(one.hwnd,out recovered) || recovered.B-recovered.T!=Math.Round(40*scale))
+                throw new Exception("Overlay size recovery");
             clock.TryNow();
             one.Sync(a,a); two.Sync(b,a);
             if((GetWindowLong(one.badge.Handle,-20)&32)!=0 || (GetWindowLong(two.badge.Handle,-20)&32)!=0 ||

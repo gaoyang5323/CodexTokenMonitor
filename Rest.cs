@@ -87,7 +87,7 @@ sealed class RestClock {
 
 // A separate nonactivating hit target keeps the full title guide click-through.
 sealed class RestBadge : Window {
-    public const int BadgeWidth=96;
+    public const int BadgeWidth=96, BadgeHeight=28;
     public const int WarningSeconds=120;
     readonly TextBlock label=new TextBlock { FontSize=12,FontWeight=FontWeights.SemiBold,
         VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center };
@@ -100,7 +100,7 @@ sealed class RestBadge : Window {
         clock=timer;
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
         ShowActivated=false; ShowInTaskbar=false; AllowsTransparency=true;
-        Background=Brushes.Transparent; Width=BadgeWidth; Height=28;
+        Background=Brushes.Transparent; Width=MinWidth=MaxWidth=BadgeWidth; Height=MinHeight=MaxHeight=BadgeHeight;
         chip.Child=label; Content=chip;
         Handle=new WindowInteropHelper(this).EnsureHandle();
         Monitor.PassThrough(Handle,true);
@@ -157,9 +157,9 @@ sealed class RestBadge : Window {
     public const int RightInset=166;
     public void Place(IntPtr guide,int x,int y,int width,double scale) {
         if(remaining<0) return;
-        int left=x+width-(int)Math.Round((RightInset+Width)*scale);
+        int left=x+width-(int)Math.Round((RightInset+BadgeWidth)*scale);
         int top=y+(int)Math.Round(6*scale);
         if(!IsVisible) { Left=left/scale; Top=top/scale; Show(); }
-        Monitor.PlaceBadge(Handle,guide,left,top,(int)Math.Round(Width*scale),(int)Math.Round(Height*scale));
+        Monitor.PlaceBadge(Handle,guide,left,top,(int)Math.Round(BadgeWidth*scale),(int)Math.Round(BadgeHeight*scale));
     }
 }

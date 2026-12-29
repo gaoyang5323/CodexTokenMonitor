@@ -11,6 +11,28 @@ static class UsageTests {
             string start="{\"timestamp\":\"2026-01-01T10:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n";
             string count="{\"timestamp\":\"2026-01-01T10:00:15Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"output_tokens\":5070},\"last_token_usage\":{\"output_tokens\":1370}}}}\n";
             string done="{\"timestamp\":\"2026-01-01T10:00:20Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"duration_ms\":20000,\"time_to_first_token_ms\":1800}}\n";
+            var root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString()));
+            try {
+                var dir=root.CreateSubdirectory("sessions");
+                var index=Path.Combine(root.FullName,"session_index.jsonl");
+                var a=Guid.NewGuid().ToString();
+                var b=Guid.NewGuid().ToString();
+                Func<string,string,string> row=(id,name)=>"{\"id\":\""+id+"\",\"thread_name\":\""+name+"\"}\n";
+                File.WriteAllText(index,row(a,"old")+row(a,"A")+row(b,"B"),utf);
+                File.WriteAllText(Path.Combine(dir.FullName,"rollout-test-"+a+".jsonl"),meta+start+count+done,utf);
+                File.WriteAllText(Path.Combine(dir.FullName,"rollout-test-"+b+".jsonl"),meta+start+count+done.Replace("1800","3600"),utf);
+                var sessions=new Sessions(root.FullName);
+                sessions.RefreshIndex();
+                if(sessions.ForTitle("A").First!=1.8 || sessions.ForTitle("B").First!=3.6 ||
+                   sessions.ForTitle("old").First!=-1 || sessions.ForTitle(null).First!=-1 ||
+                   sessions.ForTitle("A").First!=1.8) throw new Exception("Window isolation");
+                File.Delete(Path.Combine(dir.FullName,"rollout-test-"+b+".jsonl"));
+                if(sessions.ForTitle("B").First!=-1 || sessions.ForTitle("A").First!=1.8)
+                    throw new Exception("Missing session isolation");
+                File.AppendAllText(index,row(b,"A"),utf);
+                sessions.RefreshIndex();
+                if(sessions.ForTitle("A").First!=-1) throw new Exception("Ambiguous title");
+            } finally { root.Delete(true); }
             var q=new Usage();
             q.Feed(meta); q.Feed(start); q.Feed(count);
             var limit=count.Replace("\"info\":","\"rate_limits\":{\"limit_id\":\"codex\",\"primary\":{\"window_minutes\":10080,\"used_percent\":47.0,\"resets_at\":4102444800}},\"info\":");

@@ -136,7 +136,7 @@ sealed class Toolbar {
         return used+size<=available ? size : 0;
     }
 
-    public void Layout(Border bar,double width,double scale=1) {
+    public void Layout(Border bar,double width,double scale=1,string personal=null) {
         var grid=(Grid)bar.FindName("Metrics");
         var motto=(TextBlock)bar.FindName("Motto");
         var divider=(Border)bar.FindName("Divider");
@@ -149,7 +149,7 @@ sealed class Toolbar {
         double baseWidth=System.Linq.Enumerable.Sum(columns);
         ((UIElement)bar.FindName("PersonalIcon")).Visibility=quota?Visibility.Collapsed:Visibility.Visible;
         ((UIElement)bar.FindName("PersonalDot")).Visibility=quota?Visibility.Visible:Visibility.Collapsed;
-        if(Has(Items.Personal)) columns[7]=TimeWidth(bar,"Personal",Personal,baseWidth,available,quota);
+        if(Has(Items.Personal)) columns[7]=TimeWidth(bar,"Personal",personal??Personal,baseWidth,available,quota);
         if(ShowNotice) columns[8]=TimeWidth(bar,"Official",Official,baseWidth+columns[7],available);
         double metrics=0;
         for(int i=0;i<columns.Length;i++) {

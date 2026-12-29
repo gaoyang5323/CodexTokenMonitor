@@ -167,8 +167,65 @@ class Reader {
 }
 class Sessions {
     readonly Dictionary<string,Reader> readers=new Dictionary<string,Reader>();
-    readonly string home=Environment.GetEnvironmentVariable("CODEX_HOME") ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex");
+    readonly string home;
+    public Sessions(string root=null) {
+        home=root ?? Environment.GetEnvironmentVariable("CODEX_HOME") ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex");
+    }
+    Dictionary<string,string> titles=new Dictionary<string,string>();
+    readonly Dictionary<string,string> files=new Dictionary<string,string>();
+    long indexLength=-1;
+    DateTime indexTime,scanAfter;
+
+    public void RefreshIndex() {
+        var index=new FileInfo(Path.Combine(home,"session_index.jsonl"));
+        if(!index.Exists) { titles.Clear(); indexLength=-1; return; }
+        if(indexLength==index.Length && indexTime==index.LastWriteTimeUtc) return;
+        var names=new Dictionary<Guid,string>();
+        var json=new JavaScriptSerializer();
+        using(var file=index.Open(FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+        using(var input=new StreamReader(file)) {
+            string line;
+            while((line=input.ReadLine())!=null) {
+                Map row;
+                try { row=json.Deserialize<Map>(line); }
+                catch(ArgumentException) { continue; }
+                catch(InvalidOperationException) { continue; }
+                object id,name;
+                Guid key;
+                if(row!=null && row.TryGetValue("id",out id) && Guid.TryParse(id as string,out key)
+                    && row.TryGetValue("thread_name",out name)) names[key]=name as string;
+            }
+        }
+        // Renames append another entry for the same id. Never guess among duplicate titles.
+        titles=names.Where(p=>!String.IsNullOrWhiteSpace(p.Value)).GroupBy(p=>p.Value)
+            .Where(g=>g.Count()==1).ToDictionary(g=>g.Key,g=>g.First().Key.ToString());
+        indexLength=index.Length; indexTime=index.LastWriteTimeUtc;
+        scanAfter=default(DateTime);
+    }
+    public Usage ForTitle(string title) {
+        string id,path;
+        if(String.IsNullOrEmpty(title) || !titles.TryGetValue(title,out id)) return new Usage();
+        if(!files.TryGetValue(id,out path) || !File.Exists(path)) {
+            if(DateTime.UtcNow<scanAfter) return new Usage();
+            scanAfter=DateTime.UtcNow.AddSeconds(5);
+            files.Clear();
+            foreach(string f in Directory.EnumerateFiles(Path.Combine(home,"sessions"),"rollout-*.jsonl",SearchOption.AllDirectories)) {
+                string stem=Path.GetFileNameWithoutExtension(f);
+                Guid key;
+                if(stem.Length>=36 && Guid.TryParseExact(stem.Substring(stem.Length-36),"D",out key))
+                    files[key.ToString()]=f;
+            }
+            if(!files.TryGetValue(id,out path)) return new Usage();
+        }
+        Reader reader;
+        if(!readers.TryGetValue(path,out reader)) {
+            if(readers.Count>=80) readers.Clear();
+            readers[path]=reader=new Reader();
+        }
+        reader.Read(path);
+        return reader.Data.Snapshot(new Usage());
+    }
     string[] paths=new string[0];
     DateTime next;
     // Background token events must not take focus from a newer request.

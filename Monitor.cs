@@ -34,6 +34,18 @@ class Monitor : Window {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr w);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w,out int pid);
+    [StructLayout(LayoutKind.Sequential)] struct GuiInfo {
+        public int size,flags;
+        public IntPtr active,focus,capture,menuOwner,moveSize,caret;
+        public RectI caretBounds;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GuiInfo info);
+    static bool InMoveLoop(IntPtr host) {
+        int pid;
+        uint thread=GetWindowThreadProcessId(host,out pid);
+        var info=new GuiInfo { size=Marshal.SizeOf(typeof(GuiInfo)) };
+        return thread!=0 && GetGUIThreadInfo(thread,ref info) && (info.flags & 2)!=0; // GUI_INMOVESIZE
+    }
     [DllImport("user32.dll")] static extern int GetClassName(IntPtr w,StringBuilder s,int length);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w,out RectI r);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr w,int i);
@@ -111,7 +123,8 @@ class Monitor : Window {
         int style=GetWindowLong(w,-20)|0x08000000|0x80;
         SetWindowLong(w,-20,pass ? style|0x20 : style&~0x20);
     }
-    internal static void PlaceBadge(IntPtr w, IntPtr guide,int x,int y,int width,int height) {
+    internal static void PlaceBadge(IntPtr w,IntPtr guide,int x,int y,int width,int height,bool moving) {
+        if(moving) { SetWindowPos(w,IntPtr.Zero,x,y,0,0,0x215); return; }
         var above=GetWindow(guide,3);
         RectI r;
         if(above==w && GetWindowRect(w,out r) && r.L==x && r.T==y && r.R-r.L==width && r.B-r.T==height) return;
@@ -226,7 +239,7 @@ class Monitor : Window {
             string official=next==null ? "" : next.Label(now);
             if(toolbar.Official==official) return;
             toolbar.Official=official;
-            foreach(var view in views.Values) view.lastWidth=0;
+            foreach(var view in views.Values) view.layoutDirty=true;
         }
         readonly Integration startup;
         public Manager(ColorSettings settings,Integration integration) {
@@ -235,7 +248,7 @@ class Monitor : Window {
 
             colors.Changed+=RefreshColors;
             colors.LayoutChanged+=delegate {
-                foreach(var v in views.Values) v.lastWidth=0;
+                foreach(var v in views.Values) v.layoutDirty=true;
             };
             tick.Interval=TimeSpan.FromMilliseconds(100);
             tick.Tick+=Tick; tick.Start();
@@ -296,6 +309,7 @@ class Monitor : Window {
     }
     IntPtr hwnd;
     int lastX=int.MinValue,lastY,lastWidth,lastHeight;
+    bool layoutDirty;
     readonly LocationHandler onLocation;
     IntPtr hook,watched;
     void Track(IntPtr w) {
@@ -307,7 +321,7 @@ class Monitor : Window {
     void Moved(IntPtr source,uint evt,IntPtr w,int obj,int child,uint thread,uint time) {
         // Out-of-context events arrive on the WPF thread. Ignore child controls.
         if(source==hook && w==watched && obj==0 && child==0 && IsVisible &&
-            IsWindowVisible(w) && !IsIconic(w)) Align(w);
+            IsWindowVisible(w) && !IsIconic(w)) Align(w,true);
     }
     readonly RestBadge badge;
     string personalTime="待更新";
@@ -315,7 +329,7 @@ class Monitor : Window {
         Paint(bar,data);
         string value=data.ResetUtc>now ? ResetNotice.Local(data.ResetUtc,now) : "待更新";
         if(data.HasRecovery(now)) value="疑似恢复 · "+value;
-        if(personalTime!=value) { personalTime=value; lastWidth=0; }
+        if(personalTime!=value) { personalTime=value; layoutDirty=true; }
     }
     readonly Toolbar toolbar;
     Monitor(RestClock clock=null,Toolbar content=null) {
@@ -348,13 +362,13 @@ class Monitor : Window {
         }
         if(badge!=null) badge.Update(DateTime.UtcNow,((TextBlock)bar.FindName("Rate")).Foreground,toolbar.Countdown);
         Align(host);
-        if(!IsVisible) return;
-        // Stay immediately above this host, below any windows covering it.
+    }
+    void StackAbove(IntPtr host) {
+        // Place the guide before the badge, once per sync, never during translation.
         IntPtr above=GetWindow(host,3); // GW_HWNDPREV
         if(above==hwnd) return;
         if(above!=IntPtr.Zero && (GetWindowLong(above,-20)&8)!=0) above=IntPtr.Zero;
         SetWindowPos(hwnd,above,0,0,0,0,0x213);
-        if(badge!=null) badge.Place(hwnd,lastX,lastY,lastWidth,GetDpiForWindow(host)/96.0);
     }
     [DllImport("user32.dll")]
     static extern IntPtr SendMessageTimeout(IntPtr host,uint msg,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr result);
@@ -363,72 +377,191 @@ class Monitor : Window {
 
     // WM_NCHITTEST reports HTCAPTION only on draggable space, excluding native
     // controls and Electron's no-drag regions (including the search box).
-    internal static bool Caption(IntPtr host,int x,int y) {
+    static bool? Caption(IntPtr host,int x,int y) {
         IntPtr hit;
         int point=(x & 0xffff) | (y<<16);
-        return SendMessageTimeout(host,0x84,IntPtr.Zero,new IntPtr(point),2,20,out hit)!=IntPtr.Zero && hit.ToInt32()==2;
+        if(SendMessageTimeout(host,0x84,IntPtr.Zero,new IntPtr(point),2,20,out hit)==IntPtr.Zero) return null;
+        return hit.ToInt32()==2;
     }
-    internal static Rect FreeSpan(int width,double scale,Func<int,int,bool> caption) {
+    internal static Rect FreeSpan(int width,double scale,Func<int,int,bool?> caption) {
         int step=(int)Math.Ceiling(16*scale),start=-1;
         int middle=(int)Math.Round(18*scale),bottom=(int)Math.Round(30*scale);
         Rect best=new Rect();
         for(int x=step;x<width;x+=step) {
-            if(!caption(x,middle) || !caption(x,bottom)) { start=-1; continue; }
+            bool? free=caption(x,middle);
+            if(free==true) free=caption(x,bottom);
+            // Rect.Empty means the scan was interrupted. A zero-width rectangle
+            // means a complete scan found no safe title area.
+            if(!free.HasValue) return Rect.Empty;
+            if(!free.Value) { start=-1; continue; }
             if(start<0) start=x;
             if(x-start>best.Width) best=new Rect(start,Math.Round(2*scale),x-start,Math.Round(32*scale));
         }
         return best;
     }
     Rect span;
-    int probeWidth;
+    int probeWidth,probeX,probeY,revision,misses;
     double probeScale;
     DateTime nextProbe;
-    bool testWindow;
-    void Align(IntPtr fg) {
-        RectI r;
-        if(DwmGetWindowAttribute(fg,9,out r,16)!=0 && !GetWindowRect(fg,out r)) {
-            if(IsVisible) Hide(); return;
+    bool probing;
+    Func<int,int,bool?> testCaption;
+
+    void RefreshSpan(IntPtr host,RectI bounds,double scale,bool moving) {
+        int width=bounds.R-bounds.L;
+        var now=DateTime.UtcNow;
+        if(probeWidth!=width || probeScale!=scale) {
+            probeWidth=width; probeScale=scale;
+            span=new Rect(); misses=0; revision++;
+            nextProbe=now;
+        } else if(probeX!=bounds.L || probeY!=bounds.T) {
+            // Screen coordinates captured by an in-flight scan are now obsolete.
+            revision++;
+            nextProbe=now.AddMilliseconds(150);
         }
-        double scale=GetDpiForWindow(fg)/96.0;
-        if(scale<=0 || r.R-r.L<460*scale || r.B-r.T<320*scale) { if(IsVisible) Hide(); return; }
-        if(probeWidth!=r.R-r.L || scale!=probeScale || DateTime.UtcNow>=nextProbe) {
-            probeWidth=r.R-r.L; probeScale=scale;
-            bool timedOut=false;
+        probeX=bounds.L; probeY=bounds.T;
+        if(moving || probing || now<nextProbe) return;
+        // A sibling being dragged can occupy this same host thread.
+        if(IsVisible && InMoveLoop(host)) return;
+        probing=true;
+        int version=revision;
+        var caption=testCaption;
+        // All Codex windows can share one UI thread. Never wait for it on the
+        // overlay dispatcher, even while scanning a stationary background host.
+        ThreadPool.QueueUserWorkItem(delegate {
             var timer=Stopwatch.StartNew();
-            span=FreeSpan(probeWidth,scale,delegate(int dx,int dy) {
-                if(testWindow) return true;
-                if(timer.ElapsedMilliseconds>45) { timedOut=true; return false; }
-                return Caption(fg,r.L+dx,r.T+dy);
+            var result=FreeSpan(width,scale,caption ?? delegate(int dx,int dy) {
+                if(timer.ElapsedMilliseconds>100) return null;
+                return Caption(host,bounds.L+dx,bounds.T+dy);
             });
-            if(timedOut) span=new Rect();
-            nextProbe=DateTime.UtcNow.AddMilliseconds(400);
-        }
-        if(span.Width<112*scale) { if(IsVisible) Hide(); return; }
+            Dispatcher.BeginInvoke(new Action(delegate {
+                probing=false;
+                RectI current;
+                if(watched!=host || revision!=version || !Bounds(host,out current) ||
+                   current.L!=bounds.L || current.T!=bounds.T || current.R!=bounds.R ||
+                   GetDpiForWindow(host)/96.0!=scale || (IsVisible && InMoveLoop(host))) return;
+                if(!result.IsEmpty) {
+                    span=result;
+                    misses=0;
+                } else if(++misses>=3) span=new Rect();
+                nextProbe=DateTime.UtcNow.AddMilliseconds(result.IsEmpty?200:400);
+            }));
+        });
+    }
+    static bool Bounds(IntPtr host,out RectI r) {
+        return DwmGetWindowAttribute(host,9,out r,16)==0 || GetWindowRect(host,out r);
+    }
+    void Align(IntPtr host,bool moving=false) {
+        RectI r;
+        if(!Bounds(host,out r)) return;
+        double scale=GetDpiForWindow(host)/96.0;
+        if(scale<=0) return;
+        if(r.R-r.L<460*scale || r.B-r.T<320*scale) { if(IsVisible && !moving) Hide(); return; }
+        RefreshSpan(host,r,scale,moving);
+        if(span.Width<112*scale) { if(IsVisible && !moving) Hide(); return; }
         int x=r.L+(int)span.X,y=r.T+(int)span.Y;
         int width=(int)span.Width,height=(int)span.Height;
-        // WPF and the shell can resize a layered window without moving its host.
-        RectI actual;
-        bool resize=!IsVisible || width!=lastWidth || height!=lastHeight ||
-            !GetWindowRect(hwnd,out actual) || actual.R-actual.L!=width || actual.B-actual.T!=height ||
-            actual.L!=x || actual.T!=y;
-        if(resize || x!=lastX || y!=lastY) {
-            if(resize) {
-                frame.BorderThickness=new Thickness(0);
-                toolbar.Layout(bar,width/scale,scale,personalTime,true);
-                Glass.LayoutTint(Glass.Surface(frame),bar);
+        // A translation must not remeasure text, regenerate gradients or raise
+        // either overlay above a different window.
+        if(moving) {
+            if(width!=lastWidth || height!=lastHeight || (x==lastX && y==lastY)) return;
+            if(SetWindowPos(hwnd,IntPtr.Zero,x,y,0,0,0x215)) {
+                lastX=x; lastY=y;
+                if(badge!=null && badge.IsVisible) badge.Place(hwnd,x,y,width,scale,true);
             }
-            if(!IsVisible) { Left=x/scale; Top=y/scale; Show(); }
-            // During translation, leave size, activation and Z order alone.
-            if(SetWindowPos(hwnd,IntPtr.Zero,x,y,width,height,resize ? 0x14u : 0x15u)) {
-                lastX=x; lastY=y; lastWidth=width; lastHeight=height;
-            }
+            return;
         }
+        RectI actual;
+        bool known=GetWindowRect(hwnd,out actual);
+        bool resize=!IsVisible || width!=lastWidth || height!=lastHeight || !known ||
+            actual.R-actual.L!=width || actual.B-actual.T!=height;
+        if(resize || layoutDirty) {
+            toolbar.Layout(bar,width/scale,scale,personalTime,true);
+            Glass.LayoutTint(Glass.Surface(frame),bar);
+            layoutDirty=false;
+        }
+        if(resize || actual.L!=x || actual.T!=y || x!=lastX || y!=lastY) {
+            if(!IsVisible) { Left=x/scale; Top=y/scale; Show(); }
+            if(!SetWindowPos(hwnd,IntPtr.Zero,x,y,width,height,resize ? 0x214u : 0x215u)) return;
+            lastX=x; lastY=y; lastWidth=width; lastHeight=height;
+        }
+        StackAbove(host);
         if(badge!=null) badge.Place(hwnd,x,y,width,scale);
     }
     static void Launch() {
         Process.Start("explorer.exe",@"shell:AppsFolder\"+family+"!App");
     }
     // Exercise real Windows move notifications without touching a user window.
+    static void WaitForTest(Func<bool> done) {
+        var timer=Stopwatch.StartNew();
+        while(!done()) {
+            if(timer.ElapsedMilliseconds>2000) throw new Exception("Window callback timeout");
+            Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Background,new Action(delegate {}));
+            Thread.Sleep(1);
+        }
+    }
+    static void Recheck(Monitor view,IntPtr host,Func<int,int,bool?> hit) {
+        WaitForTest(()=>!view.probing);
+        view.testCaption=hit;
+        view.nextProbe=DateTime.MinValue;
+        view.Sync(host,host);
+        WaitForTest(()=>!view.probing);
+        view.nextProbe=DateTime.MaxValue;
+        view.Sync(host,host);
+    }
+    static void TestStableMove(Monitor one,IntPtr a,Monitor two,IntPtr b) {
+        int toggles=0;
+        foreach(Window w in new Window[]{one,one.badge,two,two.badge})
+            w.IsVisibleChanged+=delegate { toggles++; };
+        var mask=Glass.Surface(one.frame).OpacityMask;
+        int stationaryX=two.lastX,stationaryY=two.lastY;
+        var original=one.span;
+        // A failed hit halfway through the scan cannot truncate the usable span.
+        Recheck(one,a,(x,y)=>x<200?(bool?)true:null);
+        if(one.span!=original || one.misses!=1) throw new Exception("Lost span on failed hit");
+        Recheck(one,a,(x,y)=>true);
+        if(one.misses!=0) throw new Exception("Probe recovery");
+
+        // Hold a scan open while moving. Its now obsolete 'no space' result
+        // must not hide the bar, even if a second window also misses a sample.
+        using(var gate=new ManualResetEvent(false)) {
+            one.testCaption=delegate(int x,int y) { if(!gate.WaitOne(5000)) return null; return false; };
+            one.nextProbe=DateTime.MinValue;
+            one.Sync(a,a);
+            try {
+                for(int i=0;i<24;i++) {
+                    int previous=one.lastX;
+                    SetWindowPos(a,IntPtr.Zero,-11200+i*13,-11300+i*7,0,0,0x15);
+                    WaitForTest(()=>one.lastX!=previous);
+                    if(i==4) Recheck(two,b,(x,y)=>null);
+                    if(i==8) Recheck(two,b,(x,y)=>true);
+                    one.Sync(a,a); two.Sync(b,a);
+                    RectI pos;
+                    if(!GetWindowRect(one.badge.Handle,out pos) ||
+                       pos.L!=one.lastX+one.lastWidth-(int)Math.Round((RestBadge.EdgeGap+RestBadge.BadgeWidth)*one.probeScale) ||
+                       two.lastX!=stationaryX || two.lastY!=stationaryY ||
+                       GetWindow(a,3)!=one.hwnd || GetWindow(one.hwnd,3)!=one.badge.Handle ||
+                       GetWindow(b,3)!=two.hwnd || GetWindow(two.hwnd,3)!=two.badge.Handle)
+                        throw new Exception("Overlay jumped while dragging");
+                }
+            } finally { gate.Set(); }
+            WaitForTest(()=>!one.probing);
+            one.testCaption=(x,y)=>true;
+            one.nextProbe=DateTime.MaxValue;
+        }
+        one.Sync(a,a);
+        if(toggles!=0 || one.span!=original || mask!=Glass.Surface(one.frame).OpacityMask)
+            throw new Exception("Unexpected visibility or layout change during movement");
+        Recheck(one,a,(x,y)=>null);
+        Recheck(one,a,(x,y)=>null);
+        if(toggles!=0) throw new Exception("Flicker on transient timeout");
+        Recheck(one,a,(x,y)=>null);
+        if(one.IsVisible || one.badge.IsVisible) throw new Exception("Stale title after repeated timeouts");
+        Recheck(one,a,(x,y)=>true);
+        Recheck(one,a,(x,y)=>false);
+        if(one.IsVisible || one.badge.IsVisible) throw new Exception("Obstructed title not hidden");
+        Recheck(one,a,(x,y)=>true);
+        if(!one.IsVisible || !one.badge.IsVisible) throw new Exception("Title not restored");
+    }
     static void TestPair() {
         var first=new Window { WindowStyle=WindowStyle.None, ShowActivated=false,
             ShowInTaskbar=false, AllowsTransparency=true, Opacity=0, Width=900,Height=500,
@@ -441,14 +574,17 @@ class Monitor : Window {
         var b=new WindowInteropHelper(second).Handle;
         var clock=new RestClock(60);
         clock.Start(DateTime.UtcNow);
-        var one=new Monitor(clock) {Opacity=0,testWindow=true};
-        var two=new Monitor(clock) {Opacity=0,testWindow=true};
+        var one=new Monitor(clock) {Opacity=0,testCaption=(dx,dy)=>true};
+        var two=new Monitor(clock) {Opacity=0,testCaption=(dx,dy)=>true};
         try {
             var custom=Glass.Custom("#0A87F7");
             Glass.Themes[0].Paint(one.bar,one.frame,null);
             one.badge.Theme(Glass.Themes[0]);
             custom.Paint(two.bar,two.frame,null);
             two.badge.Theme(custom);
+            one.Track(a); two.Track(b);
+            one.Sync(a,a); two.Sync(b,a);
+            WaitForTest(()=>!one.probing && !two.probing);
             one.Sync(a,a); two.Sync(b,a);
             if(one.frame.BorderThickness!=new Thickness(0) || two.frame.BorderThickness!=new Thickness(0)) throw new Exception("Visible title border");
             if(!one.IsVisible || !two.IsVisible || one.frame.BorderBrush.Opacity!=1 ||
@@ -475,6 +611,7 @@ class Monitor : Window {
             one.Sync(a,a); two.Sync(b,a);
             if(clock.Left(DateTime.UtcNow)<3598 || (GetWindowLong(two.badge.Handle,-20)&32)==0)
                 throw new Exception("Shared restart");
+            TestStableMove(one,a,two,b);
             int x=one.lastX,y=two.lastY;
             SetWindowPos(a,IntPtr.Zero,-11100,-11300,0,0,0x15);
             one.Sync(a,b); two.Sync(b,b);
@@ -509,7 +646,7 @@ class Monitor : Window {
                 }
                 if(hits>before) passed++;
             }
-            File.WriteAllText("motion-test.txt","Pair passed. Move events: "+passed+"/12");
+            File.WriteAllText("motion-test.txt","Pair, timeout and 24 drag steps passed. Move events: "+passed+"/12");
             return passed==12 ? 0 : 1;
         } finally { UnhookWinEvent(handle); GC.KeepAlive(callback); test.Close(); }
     }

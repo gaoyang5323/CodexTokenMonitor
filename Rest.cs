@@ -155,11 +155,11 @@ sealed class RestBadge : Window {
         }
     }
     public const int RightInset=166, EdgeGap=8;
-    public void Place(IntPtr guide,int x,int y,int width,double scale) {
+    public void Place(IntPtr guide,int x,int y,int width,double scale,bool moving=false) {
         if(remaining<0) return;
         int left=x+width-(int)Math.Round((EdgeGap+BadgeWidth)*scale);
         int top=y+(int)Math.Round(2*scale);
         if(!IsVisible) { Left=left/scale; Top=top/scale; Show(); }
-        Monitor.PlaceBadge(Handle,guide,left,top,(int)Math.Round(BadgeWidth*scale),(int)Math.Round(BadgeHeight*scale));
+        Monitor.PlaceBadge(Handle,guide,left,top,(int)Math.Round(BadgeWidth*scale),(int)Math.Round(BadgeHeight*scale),moving);
     }
 }

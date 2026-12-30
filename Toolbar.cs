@@ -136,16 +136,22 @@ sealed class Toolbar {
         return used+size<=available ? size : 0;
     }
 
-    public void Layout(Border bar,double width,double scale=1,string personal=null) {
+    public void Layout(Border bar,double width,double scale=1,string personal=null,bool bounded=false) {
         var grid=(Grid)bar.FindName("Metrics");
         var motto=(TextBlock)bar.FindName("Motto");
         var divider=(Border)bar.FindName("Divider");
         bool rate=Has(Items.Rate),delay=Has(Items.Delay),quota=Has(Items.Quota);
+        double left=bounded?16:120,right=width-(bounded?RestBadge.EdgeGap:RestBadge.RightInset)-RestBadge.BadgeWidth-20;
+        double available=right-left;
+        // Keep the quota ring first, then the throughput and latency when space permits.
+        if(available<60) quota=false;
+        double room=available-(quota?76:0);
+        if(room<(rate?110:76)) delay=false;
+        if(room<86) rate=false;
         ((TextBlock)bar.FindName("Unit")).Visibility=delay?Visibility.Collapsed:Visibility.Visible;
         ((TextBlock)bar.FindName("Caption")).Text=rate?"·":"TTFT";
         double[] columns={rate?16:0,rate?(delay?45:70):0,0,delay?(rate?9:36):0,delay?40:0,
             quota && (rate || delay)?16:0,quota?60:0,0,0};
-        double available=width-RestBadge.RightInset-RestBadge.BadgeWidth-20-120;
         double baseWidth=System.Linq.Enumerable.Sum(columns);
         ((UIElement)bar.FindName("PersonalIcon")).Visibility=quota?Visibility.Collapsed:Visibility.Visible;
         ((UIElement)bar.FindName("PersonalDot")).Visibility=quota?Visibility.Visible:Visibility.Collapsed;
@@ -162,7 +168,6 @@ sealed class Toolbar {
         grid.Visibility=metrics>0?Visibility.Visible:Visibility.Collapsed;
 
         // Reserve the host controls and the reminder even before it becomes due.
-        double left=120,right=width-RestBadge.RightInset-RestBadge.BadgeWidth-20;
         double gap=metrics>0?18:0;
         double size=0;
         motto.Text=Motto;

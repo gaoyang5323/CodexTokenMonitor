@@ -50,7 +50,7 @@ sealed class ColorSettings : IDisposable {
         Apply(bar,frame,g==null?text:(glassText??g.Ink),outline);
         if(g!=null) g.Paint(bar,frame,glassEdge);
         else {
-            Glass.Surface(frame).Tag=null; Glass.Surface(frame).Background=null; bar.Background=Brushes.Transparent; bar.Effect=null;
+            Glass.Surface(frame).Background=null; bar.Background=Brushes.Transparent; bar.Effect=null;
             bar.BorderThickness=new System.Windows.Thickness(0); bar.BorderBrush=null;
         }
         if(badge!=null) badge.Theme(g);
@@ -129,7 +129,8 @@ sealed class ColorSettings : IDisposable {
         Clock.AddMenu(menu);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("文字颜色…",null,delegate { Choose(true); });
-        menu.Items.Add("边框颜色…",null,delegate { Choose(false); });
+        var trayColor=menu.Items.Add("托盘图标颜色…",null,delegate { Choose(false); });
+        menu.Opening+=delegate { trayColor.Visible=theme<0; };
         menu.Items.Add("恢复默认颜色",null,delegate { if(theme<0) { text=Purple; outline=Blue; } else glassText=glassEdge=null; Save(); });
         menu.Items.Add(new Forms.ToolStripSeparator());
         startup.Install(menu,prompt);

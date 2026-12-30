@@ -100,7 +100,7 @@ sealed class RestBadge : Window {
         clock=timer;
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
         ShowActivated=false; ShowInTaskbar=false; AllowsTransparency=true;
-        Background=Brushes.Transparent; Width=MinWidth=MaxWidth=BadgeWidth; Height=MinHeight=MaxHeight=BadgeHeight;
+        Background=Brushes.Transparent; Width=BadgeWidth; Height=BadgeHeight;
         chip.Child=label; Content=chip;
         Handle=new WindowInteropHelper(this).EnsureHandle();
         Monitor.PassThrough(Handle,true);
@@ -154,11 +154,11 @@ sealed class RestBadge : Window {
             ((SolidColorBrush)chip.Background).Color=Color.FromRgb(255,(byte)(120+55*pulse),(byte)(45+25*pulse));
         }
     }
-    public const int RightInset=166;
+    public const int RightInset=166, EdgeGap=8;
     public void Place(IntPtr guide,int x,int y,int width,double scale) {
         if(remaining<0) return;
-        int left=x+width-(int)Math.Round((RightInset+BadgeWidth)*scale);
-        int top=y+(int)Math.Round(6*scale);
+        int left=x+width-(int)Math.Round((EdgeGap+BadgeWidth)*scale);
+        int top=y+(int)Math.Round(2*scale);
         if(!IsVisible) { Left=left/scale; Top=top/scale; Show(); }
         Monitor.PlaceBadge(Handle,guide,left,top,(int)Math.Round(BadgeWidth*scale),(int)Math.Round(BadgeHeight*scale));
     }

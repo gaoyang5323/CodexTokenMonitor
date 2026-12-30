@@ -11,13 +11,13 @@
    <ColumnDefinition Width="0"/><ColumnDefinition Width="0"/>
   </Grid.ColumnDefinitions>
   <Path Name="Bolt" VerticalAlignment="Center" Fill="#B070FF" Data="M 8,0 L 1,8 L 6,8 L 4,15 L 13,5 L 8,5 Z"/>
-  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+  <Viewbox Grid.Column="1" StretchDirection="DownOnly"><StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
    <TextBlock Name="Rate" Foreground="#B070FF" FontSize="13" FontWeight="Bold" Text="68.5"/>
    <TextBlock Name="Unit" Margin="4,1,0,0" FontWeight="SemiBold" Foreground="#B388FA" Text="t/s"/>
-  </StackPanel>
+  </StackPanel></Viewbox>
   <Border Grid.Column="2" Width="1" Height="13" Background="#42CAC0DE"/>
   <TextBlock Name="Caption" Grid.Column="3" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center" FontWeight="SemiBold" Foreground="#B388FA" Text="TTFT"/>
-  <TextBlock Grid.Column="4" Name="Delay" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#BB83FF" FontWeight="Bold" Text="1.8s"/>
+  <Viewbox Grid.Column="4" StretchDirection="DownOnly"><TextBlock Name="Delay" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#BB83FF" FontWeight="Bold" Text="1.8s"/></Viewbox>
   <Border Grid.Column="5" Width="1" Height="13" Background="#85ACACBF"/>
   <Grid Grid.Column="6" VerticalAlignment="Center" Margin="3,0,0,0">
    <Grid.ColumnDefinitions><ColumnDefinition Width="15"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>

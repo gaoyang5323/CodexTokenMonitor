@@ -179,6 +179,25 @@ static class ToolbarTests {
             config.Selected=Toolbar.Items.All;
             config.Layout(bar,640);
             if(bar.Width!=210) throw new Exception("Narrow reset labels");
+            foreach(double dpi in new[]{1.0,1.25,1.5,1.75,2.0,2.5,3.0}) {
+                foreach(int pixels in new[]{800,1366,1920,2560,3840}) {
+                    double menu=320*dpi,search=pixels-520*dpi;
+                    var area=Monitor.FreeSpan(pixels,dpi,(x,y)=>x>=menu && x<search && y<36*dpi);
+                    if(area.Width>0 && (area.Left<menu || area.Right>=search || area.Bottom>36*dpi))
+                        throw new Exception("Overlapping title controls");
+                    if(search-menu>400*dpi && area.Width<350*dpi) throw new Exception("Lost draggable space");
+                }
+                var split=Monitor.FreeSpan(1500,dpi,(x,y)=>x<300 || x>720);
+                if(split.Left<=720 || Monitor.FreeSpan(1500,dpi,(x,y)=>false).Width!=0)
+                    throw new Exception("Search exclusion");
+                foreach(int room in new[]{112,160,199,200,245,300,326,450,900}) {
+                    config.Layout(bar,room,dpi,"明日 08:00",true);
+                    double center=room/2.0+((System.Windows.Media.TranslateTransform)bar.RenderTransform).X;
+                    if(bar.Visibility==System.Windows.Visibility.Visible &&
+                        (center-bar.Width/2<0 || center+bar.Width/2>room-104))
+                        throw new Exception("Countdown collision");
+                }
+            }
             config.Motto="专注当下"+new string('字',80);
             config.Follow=false; config.Position=80; config.MottoPosition=20;
             config.Selected=Toolbar.Items.Delay|Toolbar.Items.Motto;

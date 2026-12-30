@@ -9,6 +9,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -132,10 +133,18 @@ class Monitor : Window {
         try {
             var iid=typeof(Accessibility.IAccessible).GUID;
             Accessibility.IAccessible root;
-            if(AccessibleObjectFromWindow(host,0xfffffffc,ref iid,out root)!=0) return null;
+            if(AccessibleObjectFromWindow(host,0xfffffffc,ref iid,out root)==0) {
+                int count=100;
+                var title=FindDocument(root,0,ref count);
+                if(!String.IsNullOrWhiteSpace(title)) return title;
+            }
+        } catch(COMException) { }
+        // Chromium may expose an empty MSAA document until a UIA client requests it.
+        try {
             int budget=100;
-            return FindDocument(root,0,ref budget);
+            return FindDocument(AutomationElement.FromHandle(host),0,ref budget);
         } catch(COMException) { return null; }
+        catch(ElementNotAvailableException) { return null; }
     }
     static string FindDocument(Accessibility.IAccessible node,int depth,ref int budget) {
         if(node==null || depth>16 || --budget<0) return null;
@@ -144,6 +153,18 @@ class Monitor : Window {
         for(int i=1;i<=count && budget>0;i++) {
             var title=FindDocument(node.get_accChild(i) as Accessibility.IAccessible,depth+1,ref budget);
             if(title!=null) return title;
+        }
+        return null;
+    }
+    static string FindDocument(AutomationElement node,int depth,ref int budget) {
+        if(node==null || depth>16 || --budget<0) return null;
+        if(node.Current.ControlType==ControlType.Document) return node.Current.Name;
+        var walker=TreeWalker.RawViewWalker;
+        var child=walker.GetFirstChild(node);
+        for(int i=0;i<24 && child!=null && budget>0;i++) {
+            string title=FindDocument(child,depth+1,ref budget);
+            if(title!=null) return title;
+            child=walker.GetNextSibling(child);
         }
         return null;
     }
@@ -304,7 +325,7 @@ class Monitor : Window {
         ShowActivated=false; ShowInTaskbar=false; AllowsTransparency=true;
         Background=Brushes.Transparent; Topmost=false; IsHitTestVisible=false;
         frame=TitleFrame(bar);
-        Content=frame; Width=bar.Width; Height=40;
+        Content=frame; Width=bar.Width; Height=32;
         Paint(bar,new Usage());
         hwnd=new WindowInteropHelper(this).EnsureHandle();
         SetWindowLong(hwnd,-20,GetWindowLong(hwnd,-20)|0x08000000|0x20|0x80);
@@ -335,15 +356,56 @@ class Monitor : Window {
         SetWindowPos(hwnd,above,0,0,0,0,0x213);
         if(badge!=null) badge.Place(hwnd,lastX,lastY,lastWidth,GetDpiForWindow(host)/96.0);
     }
+    [DllImport("user32.dll")]
+    static extern IntPtr SendMessageTimeout(IntPtr host,uint msg,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr result);
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+
+    // WM_NCHITTEST reports HTCAPTION only on draggable space, excluding native
+    // controls and Electron's no-drag regions (including the search box).
+    internal static bool Caption(IntPtr host,int x,int y) {
+        IntPtr hit;
+        int point=(x & 0xffff) | (y<<16);
+        return SendMessageTimeout(host,0x84,IntPtr.Zero,new IntPtr(point),2,20,out hit)!=IntPtr.Zero && hit.ToInt32()==2;
+    }
+    internal static Rect FreeSpan(int width,double scale,Func<int,int,bool> caption) {
+        int step=(int)Math.Ceiling(16*scale),start=-1;
+        int middle=(int)Math.Round(18*scale),bottom=(int)Math.Round(30*scale);
+        Rect best=new Rect();
+        for(int x=step;x<width;x+=step) {
+            if(!caption(x,middle) || !caption(x,bottom)) { start=-1; continue; }
+            if(start<0) start=x;
+            if(x-start>best.Width) best=new Rect(start,Math.Round(2*scale),x-start,Math.Round(32*scale));
+        }
+        return best;
+    }
+    Rect span;
+    int probeWidth;
+    double probeScale;
+    DateTime nextProbe;
+    bool testWindow;
     void Align(IntPtr fg) {
         RectI r;
         if(DwmGetWindowAttribute(fg,9,out r,16)!=0 && !GetWindowRect(fg,out r)) {
             if(IsVisible) Hide(); return;
         }
         double scale=GetDpiForWindow(fg)/96.0;
-        if(r.R-r.L<640*scale || r.B-r.T<320*scale) { if(IsVisible) Hide(); return; }
-        int x=r.L,y=r.T;
-        int width=r.R-r.L,height=(int)Math.Round(40*scale);
+        if(scale<=0 || r.R-r.L<460*scale || r.B-r.T<320*scale) { if(IsVisible) Hide(); return; }
+        if(probeWidth!=r.R-r.L || scale!=probeScale || DateTime.UtcNow>=nextProbe) {
+            probeWidth=r.R-r.L; probeScale=scale;
+            bool timedOut=false;
+            var timer=Stopwatch.StartNew();
+            span=FreeSpan(probeWidth,scale,delegate(int dx,int dy) {
+                if(testWindow) return true;
+                if(timer.ElapsedMilliseconds>45) { timedOut=true; return false; }
+                return Caption(fg,r.L+dx,r.T+dy);
+            });
+            if(timedOut) span=new Rect();
+            nextProbe=DateTime.UtcNow.AddMilliseconds(400);
+        }
+        if(span.Width<112*scale) { if(IsVisible) Hide(); return; }
+        int x=r.L+(int)span.X,y=r.T+(int)span.Y;
+        int width=(int)span.Width,height=(int)span.Height;
         // WPF and the shell can resize a layered window without moving its host.
         RectI actual;
         bool resize=!IsVisible || width!=lastWidth || height!=lastHeight ||
@@ -351,8 +413,8 @@ class Monitor : Window {
             actual.L!=x || actual.T!=y;
         if(resize || x!=lastX || y!=lastY) {
             if(resize) {
-                frame.BorderThickness=new Thickness(1.0/scale);
-                toolbar.Layout(bar,width/scale,scale,personalTime);
+                frame.BorderThickness=new Thickness(0);
+                toolbar.Layout(bar,width/scale,scale,personalTime,true);
                 Glass.LayoutTint(Glass.Surface(frame),bar);
             }
             if(!IsVisible) { Left=x/scale; Top=y/scale; Show(); }
@@ -379,8 +441,8 @@ class Monitor : Window {
         var b=new WindowInteropHelper(second).Handle;
         var clock=new RestClock(60);
         clock.Start(DateTime.UtcNow);
-        var one=new Monitor(clock) {Opacity=0};
-        var two=new Monitor(clock) {Opacity=0};
+        var one=new Monitor(clock) {Opacity=0,testWindow=true};
+        var two=new Monitor(clock) {Opacity=0,testWindow=true};
         try {
             var custom=Glass.Custom("#0A87F7");
             Glass.Themes[0].Paint(one.bar,one.frame,null);
@@ -388,6 +450,7 @@ class Monitor : Window {
             custom.Paint(two.bar,two.frame,null);
             two.badge.Theme(custom);
             one.Sync(a,a); two.Sync(b,a);
+            if(one.frame.BorderThickness!=new Thickness(0) || two.frame.BorderThickness!=new Thickness(0)) throw new Exception("Visible title border");
             if(!one.IsVisible || !two.IsVisible || one.frame.BorderBrush.Opacity!=1 ||
                two.frame.BorderBrush.Opacity!=0.55) throw new Exception("Pair visibility or focus");
             if(GetWindow(a,3)!=one.hwnd || GetWindow(b,3)!=two.hwnd) throw new Exception("Window stacking");
@@ -402,7 +465,7 @@ class Monitor : Window {
             if(!GetWindowRect(one.badge.Handle,out recovered) ||
                recovered.R-recovered.L!=Math.Round(RestBadge.BadgeWidth*scale) ||
                recovered.B-recovered.T!=Math.Round(RestBadge.BadgeHeight*scale) ||
-               !GetWindowRect(one.hwnd,out recovered) || recovered.B-recovered.T!=Math.Round(40*scale))
+               !GetWindowRect(one.hwnd,out recovered) || recovered.B-recovered.T!=Math.Round(32*scale))
                 throw new Exception("Overlay size recovery");
             clock.TryNow();
             one.Sync(a,a); two.Sync(b,a);
@@ -451,6 +514,8 @@ class Monitor : Window {
         } finally { UnhookWinEvent(handle); GC.KeepAlive(callback); test.Close(); }
     }
     [STAThread] static int Main(string[] args) {
+        AppContext.SetSwitch("Switch.System.Windows.DoNotScaleForDpiChanges",false);
+        SetProcessDpiAwarenessContext(new IntPtr(-4)); // Per-monitor v2
         string mode=args.Length==0?"":args[0];
         if(mode=="--test-motion") {
             try { TestPair(); return TestMotion(); }
@@ -476,7 +541,7 @@ class Monitor : Window {
                 Paint(sample,new Usage{Seconds=20,Output=1370,First=1.8});
                 if(preview.BorderBrush.ToString()!="#FF123456" || ((TextBlock)sample.FindName("Rate")).Foreground.ToString()!="#FF221144") throw new Exception("Custom color mismatch");
                 ColorSettings.Apply(sample,preview,ColorSettings.Purple,ColorSettings.Blue);
-                preview.BorderThickness=new Thickness(1);
+                if(preview.BorderThickness!=new Thickness(0)) throw new Exception("Title border");
                 preview.Measure(new Size(800,40)); preview.Arrange(new Rect(0,0,800,40)); preview.UpdateLayout();
                 var bmp=new RenderTargetBitmap(800,40,96,96,PixelFormats.Pbgra32);
                 bmp.Render(preview);
@@ -484,11 +549,8 @@ class Monitor : Window {
                 bmp.CopyPixels(pixels,3200,0);
                 for(int y=0;y<40;y++) for(int x=0;x<800;x++) {
                     if(x>258 && x<542 && y>2 && y<37) continue;
-                    bool edge=x==0 || x==799 || y==0 || y==39;
                     int index=4*(800*y+x);
-                    if(pixels[index+3]!=(edge?255:0)) throw new Exception("Unexpected border width");
-                    if(edge && (pixels[index]!=255 || pixels[index+1]!=133 || pixels[index+2]!=2))
-                        throw new Exception("Expected a blue border");
+                    if(pixels[index+3]!=0) throw new Exception("Unexpected title border");
                 }
                 var png=new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp));
                 using(var f=File.Create("preview.png")) png.Save(f);

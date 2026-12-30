@@ -406,27 +406,41 @@ class Monitor : Window {
         readonly List<Rect> occupied=new List<Rect>();
         bool menu,buttons;
         int budget=80;
-        HeaderControls(Rect strip) { this.strip=strip; }
+        internal HeaderControls(Rect strip) { this.strip=strip; }
 
+        // Layout groups can span most of the window while their only visible
+        // children are below the header. Only reserve actual visible controls.
+        internal bool Collect(ControlType type,Rect box,bool document,bool offscreen) {
+            if(document) {
+                if(!box.IntersectsWith(strip)) return false;
+                if(type==ControlType.Document || type==ControlType.Group || type==ControlType.Pane)
+                    return true;
+                if(offscreen) return false;
+                double middle=strip.Top+strip.Height/2;
+                bool input=type==ControlType.Edit || type==ControlType.ComboBox;
+                if(!input && (box.Top>middle || box.Bottom<middle || box.Height>strip.Height*2))
+                    return false;
+                if(type==ControlType.MenuBar) menu=true;
+                occupied.Add(box);
+                return false;
+            }
+            if(type==ControlType.Pane && !offscreen && box.IntersectsWith(strip) &&
+               box.Width<strip.Width/2 && box.Right>=strip.Right-strip.Height/4 && box.Height<=strip.Height*2) {
+                buttons=true;
+                occupied.Add(box);
+                return false;
+            }
+            return true;
+        }
         void Visit(AutomationElement node,bool document,int depth) {
             if(node==null || --budget<0) return;
             if(depth>18) { budget=0; return; }
             var type=node.Current.ControlType;
             document|=type==ControlType.Document;
             var box=node.Current.BoundingRectangle;
-            if(document) {
-                if(!box.IntersectsWith(strip)) return;
-                if(type==ControlType.MenuBar) menu=true;
-                if(type!=ControlType.Document && (type!=ControlType.Group || box.Width<strip.Width*.95)) {
-                    occupied.Add(box);
-                    return;
-                }
-            } else if(type==ControlType.Pane && box.IntersectsWith(strip) &&
-                      box.Width<strip.Width/2 && box.Right>=strip.Right-3 && box.Height<=strip.Height*2) {
-                buttons=true;
-                occupied.Add(box);
-                return;
-            }
+            bool container=type==ControlType.Document || type==ControlType.Group || (document && type==ControlType.Pane);
+            bool offscreen=!container && box.IntersectsWith(strip) && node.Current.IsOffscreen;
+            if(!Collect(type,box,document,offscreen)) return;
             var walker=TreeWalker.RawViewWalker;
             var child=walker.GetFirstChild(node);
             while(child!=null && budget>0) {
@@ -443,8 +457,11 @@ class Monitor : Window {
             catch(InvalidOperationException) { return Rect.Empty; }
             catch(TimeoutException) { return Rect.Empty; }
             catch(ArgumentException) { return Rect.Empty; }
-            if(!header.menu || !header.buttons || header.budget<=0) return Rect.Empty;
-            return BetweenControls(left,width,scale,header.occupied);
+            return header.Available(scale);
+        }
+        internal Rect Available(double scale) {
+            if(!menu || !buttons || budget<=0) return Rect.Empty;
+            return BetweenControls((int)strip.Left,(int)strip.Width,scale,occupied);
         }
         internal static Rect BetweenControls(int left,int width,double scale,List<Rect> occupied) {
             return FreeSpan(width,scale,(x,y)=>!occupied.Exists(box=>box.Left<=left+x && left+x<=box.Right));
@@ -454,7 +471,7 @@ class Monitor : Window {
     Rect span,pendingSpan;
     int probeWidth,probeX,probeY,revision,misses;
     double probeScale;
-    DateTime nextProbe;
+    DateTime nextProbe,nextHeaderCheck;
     bool probing;
     Func<int,int,bool?> testCaption;
     Func<Rect> testHeader;
@@ -465,7 +482,7 @@ class Monitor : Window {
         if(probeWidth!=width || probeScale!=scale) {
             probeWidth=width; probeScale=scale;
             span=pendingSpan=new Rect(); misses=0; revision++;
-            nextProbe=now;
+            nextHeaderCheck=nextProbe=now;
         } else if(probeX!=bounds.L || probeY!=bounds.T) {
             // Screen coordinates captured by an in-flight scan are now obsolete.
             revision++;
@@ -480,6 +497,7 @@ class Monitor : Window {
         var caption=testCaption;
         var previous=span;
         var header=testHeader;
+        bool recheck=now>=nextHeaderCheck;
         // All Codex windows can share one UI thread. Never wait for it on the
         // overlay dispatcher, even while scanning a stationary background host.
         ThreadPool.QueueUserWorkItem(delegate {
@@ -488,11 +506,13 @@ class Monitor : Window {
                 if(timer.ElapsedMilliseconds>100) return null;
                 return Caption(host,bounds.L+dx,bounds.T+dy);
             });
-            bool needsConfirmation=false;
-            if(!result.IsEmpty && result.Width>0 && result!=previous) {
-                var visible=header!=null ? header() : HeaderControls.Read(host,bounds.L,bounds.T,width,scale);
+            // A fallback span is not evidence that UI Automation has recovered.
+            // Retry unverified bounds even when hit testing keeps returning them.
+            bool check=!result.IsEmpty && result.Width>0 && (result!=previous || recheck);
+            var visible=Rect.Empty;
+            if(check) {
+                visible=header!=null ? header() : HeaderControls.Read(host,bounds.L,bounds.T,width,scale);
                 if(!visible.IsEmpty) result=visible;
-                else needsConfirmation=previous.Width>0;
             }
             Dispatcher.BeginInvoke(new Action(delegate {
                 probing=false;
@@ -500,9 +520,10 @@ class Monitor : Window {
                 if(watched!=host || revision!=version || !Bounds(host,out current) ||
                    current.L!=bounds.L || current.T!=bounds.T || current.R!=bounds.R ||
                    GetDpiForWindow(host)/96.0!=scale || (IsVisible && InMoveLoop(host))) return;
+                if(check) nextHeaderCheck=visible.IsEmpty ? DateTime.MinValue : DateTime.UtcNow.AddSeconds(2);
                 // During an accessibility tree rebuild, require a second matching
                 // scan before shifting. A fully obstructed strip hides immediately.
-                if(needsConfirmation && result!=pendingSpan) {
+                if(check && visible.IsEmpty && previous.Width>0 && result!=previous && result!=pendingSpan) {
                     pendingSpan=result;
                     nextProbe=DateTime.UtcNow;
                     return;
@@ -631,6 +652,27 @@ class Monitor : Window {
         Recheck(one,a,(x,y)=>true);
         if(!one.IsVisible || !one.badge.IsVisible) throw new Exception("Title not restored");
     }
+    static void TestHeaderBounds() {
+        // Maximized, 1920 pixels at 125% DPI. A page container and clipped text
+        // must not leave only the area beside the window buttons.
+        var header=new HeaderControls(new Rect(0,2,1920,40));
+        header.Collect(ControlType.MenuBar,new Rect(127,7,271,31),true,false);
+        header.Collect(ControlType.Pane,new Rect(1749,0,172,45),false,false);
+        if(!header.Collect(ControlType.Group,new Rect(0,0,1440,1030),true,false))
+            throw new Exception("Did not inspect header children");
+        header.Collect(ControlType.Text,new Rect(400,41,1040,24),true,false);
+        header.Collect(ControlType.Button,new Rect(400,-36,1040,40),true,false);
+        header.Collect(ControlType.Button,new Rect(400,4,1040,34),true,true);
+        var area=header.Available(1.25);
+        if(area.Left!=400 || area.Right!=1740) throw new Exception("Unexpected collapsed title");
+        var bar=Pill();
+        new Toolbar().Layout(bar,area.Width/1.25,1.25,"01/06 09:50",true);
+        var metrics=(Grid)bar.FindName("Metrics");
+        foreach(int index in new[]{1,4,6,7})
+            if(metrics.ColumnDefinitions[index].Width.Value==0) throw new Exception("Missing metric after expansion");
+        header.Collect(ControlType.Edit,new Rect(1240,10,450,60),true,false);
+        if(header.Available(1.25).Right>=1240) throw new Exception("Search edit covered");
+    }
     static void TestScroll(Monitor view,IntPtr host) {
         int width=view.probeWidth;
         double scale=view.probeScale;
@@ -659,6 +701,24 @@ class Monitor : Window {
         if(view.span!=narrowed) throw new Exception("Shifted on a single unverified scan");
         Recheck(view,host,(x,y)=>true);
         if(view.span.Width<=narrowed.Width) throw new Exception("Stable layout not restored");
+
+        // A stale hit-test result may outlive the accessibility tree rebuild.
+        Func<int,int,bool?> narrow=(x,y)=>x>=width-380*scale && x<width-140*scale;
+        Recheck(view,host,narrow);
+        Recheck(view,host,narrow);
+        if(view.span.Width>=326*scale) throw new Exception("Narrow fallback was not exercised");
+        controls.RemoveAt(controls.Count-1);
+        view.testHeader=()=>HeaderControls.BetweenControls(0,width,scale,controls);
+        Recheck(view,host,narrow);
+        if(view.lastWidth!=length || view.lastX!=origin)
+            throw new Exception("Toolbar stayed collapsed after the header recovered");
+        controls.Add(new Rect(width-420*scale,0,280*scale,32*scale));
+        Recheck(view,host,narrow);
+        if(view.span.Right>=width-420*scale) throw new Exception("Search not respected");
+        controls.RemoveAt(controls.Count-1);
+        view.nextHeaderCheck=DateTime.MinValue;
+        Recheck(view,host,(x,y)=>x>240*scale && x<width-420*scale);
+        if(view.lastWidth!=length) throw new Exception("Search closure not detected");
     }
     static void TestPair() {
         var first=new Window { WindowStyle=WindowStyle.None, ShowActivated=false,
@@ -745,7 +805,7 @@ class Monitor : Window {
                 }
                 if(hits>before) passed++;
             }
-            File.WriteAllText("motion-test.txt","Pair, timeout, 24 drag steps and scroll passed. Move events: "+passed+"/12");
+            File.WriteAllText("motion-test.txt","Pair, timeout, 24 drag steps, scroll and header recovery passed. Move events: "+passed+"/12");
             return passed==12 ? 0 : 1;
         } finally { UnhookWinEvent(handle); GC.KeepAlive(callback); test.Close(); }
     }
@@ -759,6 +819,7 @@ class Monitor : Window {
         }
         if(mode=="--test" || mode=="--ci") {
             try {
+                TestHeaderBounds();
                 ToolbarTests.Run(Pill());
                 Glass.Preview(Pill);
                 Integration.Test(); UsageTests.Run(); RestClock.Test();

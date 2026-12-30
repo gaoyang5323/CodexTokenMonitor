@@ -198,6 +198,20 @@ static class ToolbarTests {
                         throw new Exception("Countdown collision");
                 }
             }
+            config.Official="";
+            foreach(int room in new[]{400,672,1072}) {
+                double initial=-1;
+                foreach(string labelText in new[]{"01/06 09:50","待更新","09:50","明日 09:50","01/06 09:50"}) {
+                    config.Layout(bar,room,1.25,labelText,true);
+                    bar.Measure(new System.Windows.Size(room,32));
+                    bar.Arrange(new System.Windows.Rect(0,0,bar.Width,28));
+                    bar.UpdateLayout();
+                    double x=(room-bar.Width)/2+((System.Windows.Media.TranslateTransform)bar.RenderTransform).X;
+                    if(initial<0) initial=x;
+                    if(x!=initial || ((System.Windows.Controls.TextBlock)bar.FindName("Personal")).Text!=labelText)
+                        throw new Exception("Reset label moved the metrics");
+                }
+            }
             config.Motto="专注当下"+new string('字',80);
             config.Follow=false; config.Position=80; config.MottoPosition=20;
             config.Selected=Toolbar.Items.Delay|Toolbar.Items.Motto;

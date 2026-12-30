@@ -399,19 +399,72 @@ class Monitor : Window {
         }
         return best;
     }
-    Rect span;
+    // Electron can report offscreen message controls as no-drag islands while
+    // scrolling. Check only the geometry of controls intersecting the title strip.
+    sealed class HeaderControls {
+        readonly Rect strip;
+        readonly List<Rect> occupied=new List<Rect>();
+        bool menu,buttons;
+        int budget=80;
+        HeaderControls(Rect strip) { this.strip=strip; }
+
+        void Visit(AutomationElement node,bool document,int depth) {
+            if(node==null || --budget<0) return;
+            if(depth>18) { budget=0; return; }
+            var type=node.Current.ControlType;
+            document|=type==ControlType.Document;
+            var box=node.Current.BoundingRectangle;
+            if(document) {
+                if(!box.IntersectsWith(strip)) return;
+                if(type==ControlType.MenuBar) menu=true;
+                if(type!=ControlType.Document && (type!=ControlType.Group || box.Width<strip.Width*.95)) {
+                    occupied.Add(box);
+                    return;
+                }
+            } else if(type==ControlType.Pane && box.IntersectsWith(strip) &&
+                      box.Width<strip.Width/2 && box.Right>=strip.Right-3 && box.Height<=strip.Height*2) {
+                buttons=true;
+                occupied.Add(box);
+                return;
+            }
+            var walker=TreeWalker.RawViewWalker;
+            var child=walker.GetFirstChild(node);
+            while(child!=null && budget>0) {
+                Visit(child,document,depth+1);
+                child=walker.GetNextSibling(child);
+            }
+        }
+        internal static Rect Read(IntPtr host,int left,int top,int width,double scale) {
+            var header=new HeaderControls(new Rect(left,top+2*scale,width,32*scale));
+            try {
+                header.Visit(AutomationElement.FromHandle(host),false,0);
+            } catch(COMException) { return Rect.Empty; }
+            catch(ElementNotAvailableException) { return Rect.Empty; }
+            catch(InvalidOperationException) { return Rect.Empty; }
+            catch(TimeoutException) { return Rect.Empty; }
+            catch(ArgumentException) { return Rect.Empty; }
+            if(!header.menu || !header.buttons || header.budget<=0) return Rect.Empty;
+            return BetweenControls(left,width,scale,header.occupied);
+        }
+        internal static Rect BetweenControls(int left,int width,double scale,List<Rect> occupied) {
+            return FreeSpan(width,scale,(x,y)=>!occupied.Exists(box=>box.Left<=left+x && left+x<=box.Right));
+        }
+    }
+
+    Rect span,pendingSpan;
     int probeWidth,probeX,probeY,revision,misses;
     double probeScale;
     DateTime nextProbe;
     bool probing;
     Func<int,int,bool?> testCaption;
+    Func<Rect> testHeader;
 
     void RefreshSpan(IntPtr host,RectI bounds,double scale,bool moving) {
         int width=bounds.R-bounds.L;
         var now=DateTime.UtcNow;
         if(probeWidth!=width || probeScale!=scale) {
             probeWidth=width; probeScale=scale;
-            span=new Rect(); misses=0; revision++;
+            span=pendingSpan=new Rect(); misses=0; revision++;
             nextProbe=now;
         } else if(probeX!=bounds.L || probeY!=bounds.T) {
             // Screen coordinates captured by an in-flight scan are now obsolete.
@@ -425,6 +478,8 @@ class Monitor : Window {
         probing=true;
         int version=revision;
         var caption=testCaption;
+        var previous=span;
+        var header=testHeader;
         // All Codex windows can share one UI thread. Never wait for it on the
         // overlay dispatcher, even while scanning a stationary background host.
         ThreadPool.QueueUserWorkItem(delegate {
@@ -433,12 +488,26 @@ class Monitor : Window {
                 if(timer.ElapsedMilliseconds>100) return null;
                 return Caption(host,bounds.L+dx,bounds.T+dy);
             });
+            bool needsConfirmation=false;
+            if(!result.IsEmpty && result.Width>0 && result!=previous) {
+                var visible=header!=null ? header() : HeaderControls.Read(host,bounds.L,bounds.T,width,scale);
+                if(!visible.IsEmpty) result=visible;
+                else needsConfirmation=previous.Width>0;
+            }
             Dispatcher.BeginInvoke(new Action(delegate {
                 probing=false;
                 RectI current;
                 if(watched!=host || revision!=version || !Bounds(host,out current) ||
                    current.L!=bounds.L || current.T!=bounds.T || current.R!=bounds.R ||
                    GetDpiForWindow(host)/96.0!=scale || (IsVisible && InMoveLoop(host))) return;
+                // During an accessibility tree rebuild, require a second matching
+                // scan before shifting. A fully obstructed strip hides immediately.
+                if(needsConfirmation && result!=pendingSpan) {
+                    pendingSpan=result;
+                    nextProbe=DateTime.UtcNow;
+                    return;
+                }
+                pendingSpan=new Rect();
                 if(!result.IsEmpty) {
                     span=result;
                     misses=0;
@@ -562,6 +631,35 @@ class Monitor : Window {
         Recheck(one,a,(x,y)=>true);
         if(!one.IsVisible || !one.badge.IsVisible) throw new Exception("Title not restored");
     }
+    static void TestScroll(Monitor view,IntPtr host) {
+        int width=view.probeWidth;
+        double scale=view.probeScale;
+        var controls=new List<Rect> {
+            new Rect(0,0,240*scale,32*scale),new Rect(width-140*scale,0,140*scale,32*scale)
+        };
+        view.testHeader=()=>HeaderControls.BetweenControls(0,width,scale,controls);
+        Recheck(view,host,(x,y)=>x>240*scale && x<width-220*scale);
+        int origin=view.lastX,length=view.lastWidth;
+        RectI timer;
+        if(!GetWindowRect(view.badge.Handle,out timer)) throw new Exception("No countdown window");
+        for(int i=0;i<8;i++) {
+            // Replay short no-drag regions alternating between opposite ends.
+            int gap=i%2==0 ? (int)(330*scale) : width-(int)(220*scale);
+            Recheck(view,host,(x,y)=>x>240*scale && x<width-140*scale && (x<gap || x>gap+48*scale));
+            RectI after;
+            if(view.lastX!=origin || view.lastWidth!=length || !GetWindowRect(view.badge.Handle,out after) ||
+               after.L!=timer.L || after.T!=timer.T) throw new Exception("Scroll moved title or countdown");
+        }
+        controls.Add(new Rect(width-420*scale,0,280*scale,32*scale));
+        Recheck(view,host,(x,y)=>x>240*scale && x<width-420*scale);
+        if(view.span.Right>=width-420*scale || view.lastWidth>=length) throw new Exception("Search covered after scrolling");
+        view.testHeader=()=>Rect.Empty;
+        var narrowed=view.span;
+        Recheck(view,host,(x,y)=>true);
+        if(view.span!=narrowed) throw new Exception("Shifted on a single unverified scan");
+        Recheck(view,host,(x,y)=>true);
+        if(view.span.Width<=narrowed.Width) throw new Exception("Stable layout not restored");
+    }
     static void TestPair() {
         var first=new Window { WindowStyle=WindowStyle.None, ShowActivated=false,
             ShowInTaskbar=false, AllowsTransparency=true, Opacity=0, Width=900,Height=500,
@@ -574,8 +672,8 @@ class Monitor : Window {
         var b=new WindowInteropHelper(second).Handle;
         var clock=new RestClock(60);
         clock.Start(DateTime.UtcNow);
-        var one=new Monitor(clock) {Opacity=0,testCaption=(dx,dy)=>true};
-        var two=new Monitor(clock) {Opacity=0,testCaption=(dx,dy)=>true};
+        var one=new Monitor(clock) {Opacity=0,testCaption=(dx,dy)=>true,testHeader=()=>Rect.Empty};
+        var two=new Monitor(clock) {Opacity=0,testCaption=(dx,dy)=>true,testHeader=()=>Rect.Empty};
         try {
             var custom=Glass.Custom("#0A87F7");
             Glass.Themes[0].Paint(one.bar,one.frame,null);
@@ -612,6 +710,7 @@ class Monitor : Window {
             if(clock.Left(DateTime.UtcNow)<3598 || (GetWindowLong(two.badge.Handle,-20)&32)==0)
                 throw new Exception("Shared restart");
             TestStableMove(one,a,two,b);
+            TestScroll(one,a);
             int x=one.lastX,y=two.lastY;
             SetWindowPos(a,IntPtr.Zero,-11100,-11300,0,0,0x15);
             one.Sync(a,b); two.Sync(b,b);
@@ -646,7 +745,7 @@ class Monitor : Window {
                 }
                 if(hits>before) passed++;
             }
-            File.WriteAllText("motion-test.txt","Pair, timeout and 24 drag steps passed. Move events: "+passed+"/12");
+            File.WriteAllText("motion-test.txt","Pair, timeout, 24 drag steps and scroll passed. Move events: "+passed+"/12");
             return passed==12 ? 0 : 1;
         } finally { UnhookWinEvent(handle); GC.KeepAlive(callback); test.Close(); }
     }

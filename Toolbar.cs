@@ -127,6 +127,12 @@ sealed class Toolbar {
     static double TimeWidth(Border bar,string name,string value,double used,double available,bool joined=false) {
         if(String.IsNullOrEmpty(value)) return 0;
         var text=(TextBlock)bar.FindName(name);
+        // Reserve the full date so a short reset label cannot recenter every metric.
+        if(name=="Personal" && text.MinWidth==0) {
+            text.Text="00/00 00:00";
+            text.Measure(new Size(double.PositiveInfinity,28));
+            text.MinWidth=Math.Ceiling(text.DesiredSize.Width);
+        }
         text.Text=value;
         var group=(StackPanel)bar.FindName(name+"Group");
         ((Border)bar.FindName(name+"Separator")).Visibility=used>0 && !joined?Visibility.Visible:Visibility.Collapsed;
